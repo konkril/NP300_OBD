@@ -8,10 +8,16 @@ android {
 
     defaultConfig {
         applicationId 'com.konkril.navaraobd'
-        minSdk 29          // Android 10 (la radio TS20)
+        minSdk 26          // la radio TS20 es Android 9 (SDK 28) aunque diga 10
         targetSdk 34
-        versionCode 1
-        versionName '1.0'
+        versionCode 2
+        versionName '1.1'
+        // Enlace del script de Drive: viene del secreto DRIVE_URL de GitHub (no queda en el código público)
+        buildConfigField 'String', 'DRIVE_URL', '"' + (System.getenv('DRIVE_URL') ?: '').replace('"', '') + '"'
+    }
+
+    buildFeatures {
+        buildConfig true
     }
 
     // Llave fija: así cada APK nuevo se instala encima del anterior sin desinstalar.

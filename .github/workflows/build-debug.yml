@@ -4,6 +4,9 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -20,12 +23,26 @@ jobs:
           gradle-version: '8.7'
 
       - name: Compilar APK
+        env:
+          DRIVE_URL: ${{ secrets.DRIVE_URL }}
         run: gradle assembleDebug --no-daemon --stacktrace
 
       - name: Renombrar APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk NavaraOBD-debug.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk NavaraOBD.apk
 
       - uses: actions/upload-artifact@v4
         with:
           name: NavaraOBD-debug
-          path: NavaraOBD-debug.apk
+          path: NavaraOBD.apk
+
+      # Enlace fijo para descargar desde el teléfono:
+      # https://github.com/konkril/NP300_OBD/releases/download/ultima/NavaraOBD.apk
+      - name: Publicar en "ultima"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete ultima --yes --cleanup-tag || true
+          gh release create ultima NavaraOBD.apk \
+            --title "Navara OBD (última versión)" \
+            --notes "Rama ${GITHUB_REF_NAME} · commit ${GITHUB_SHA::7}. Toca NavaraOBD.apk para descargar e instalar." \
+            --target "${GITHUB_SHA}" --prerelease

@@ -17,6 +17,7 @@ public class AlertEngine {
 
     private final Map<String, Integer> streak = new HashMap<>();   // ciclos seguidos activa
     private final Map<String, Long> lastFired = new HashMap<>();   // para no repetir el sonido
+    private long runningSince;                                     // cuándo arrancó el motor
 
     /** Devuelve las alertas activas. En newOnes deja las que acaban de aparecer (para sonar/notificar). */
     public List<Alert> evaluate(ObdData d, Prefs p, List<Alert> newOnes) {
@@ -26,10 +27,15 @@ public class AlertEngine {
             if (cool >= p.lim("cool_crit")) raw.add(new Alert("cool", CRIT, f("¡MOTOR CALIENTE %.0f°C! Orílla y apaga", cool)));
             else if (cool >= p.lim("cool_warn")) raw.add(new Alert("cool", WARN, f("Temperatura alta: %.0f°C", cool)));
         }
+        long now0 = System.currentTimeMillis();
+        if (d.engineRunning()) { if (runningSince == 0) runningSince = now0; } else runningSince = 0;
         Double v = d.volts();
         if (v != null && !v.isNaN()) {
-            if (d.engineRunning()) {
-                if (v < p.lim("volt_run_lo")) raw.add(new Alert("volt", WARN, f("Alternador no carga: %.1f V", v)));
+            Double rr = d.get("rpm");
+            if (d.engineRunning() && rr != null && rr > 650) {
+                // Los primeros 45 s tras arrancar el voltaje todavía está subiendo: no alertar
+                boolean warmup = now0 - runningSince < 45_000;
+                if (!warmup && v < p.lim("volt_run_lo")) raw.add(new Alert("volt", WARN, f("Alternador no carga: %.1f V", v)));
             } else if (v < p.lim("volt_off_lo")) {
                 raw.add(new Alert("volt", WARN, f("Batería baja: %.1f V", v)));
             }

@@ -1,6 +1,6 @@
 # Navara OBD
 
-App Android liviana (sin librerías externas) para la radio TS20 (Android 10) que lee el
+App Android liviana (sin librerías externas) para la radio TS20 (en realidad Android 9 / SDK 28; la app acepta desde Android 8) que lee el
 **Veepeak OBDCheck BLE** de la Nissan NP300 Frontier D23 YD25DDTi y muestra el motor en vivo.
 
 ## Qué hace
@@ -19,14 +19,29 @@ App Android liviana (sin librerías externas) para la radio TS20 (Android 10) qu
 
 ## Primer uso
 1. Conecta el Veepeak al puerto OBD (debajo del volante) y pon el contacto en ON.
-2. Abre **Navara OBD** y acepta los permisos. Android 10 pide **Ubicación** para buscar equipos BLE, y la ubicación del sistema tiene que estar encendida.
+2. Abre **Navara OBD** y acepta los permisos (también Almacenamiento, para los registros). Android 9 pide **Ubicación** para buscar equipos BLE, y la ubicación del sistema tiene que estar encendida.
 3. Toca **VEEPEAK** y elige el que tiene ★ (no se empareja desde los ajustes de Bluetooth: lo hace la app).
 4. Pon el widget en Car Launcher si lo acepta.
 
-## Subir registros al Drive para el análisis
-- **REGISTROS** → toca un viaje (o **Compartir todos**) → **Drive**, a una carpeta `NavaraOBD`.
-- Si la radio no tiene Drive, los archivos están en `Descargas/NavaraOBD`: pásalos al teléfono y súbelos desde ahí.
-- Con eso puedo revisar temperaturas, carga del alternador, turbo y códigos, y ajustar los umbrales a tu motor.
+## Registros en el Drive (automático)
+Al terminar cada viaje la app envía el CSV y el `_eventos.txt` a la carpeta **NavaraOBD** de tu Google Drive
+mediante el script `drive/NavaraOBD_Drive.gs` (las instrucciones están dentro del archivo). Si no hay internet
+quedan en cola y se suben en el próximo viaje. El enlace del script se guarda como secreto `DRIVE_URL` del repo
+o en **AJUSTES**.
+
+## Consumo de combustible (galones, km, RD$)
+La ECU de la YD25 no entrega consumo, así que se **estima** con carga y RPM. Indicador en galones/hora y barra de
+viaje con km, galones, km/gal, RD$ (precio por defecto RD$ 322/gal, editable) y el odómetro si lo configuras.
+Para afinarlo: compara los galones reales entre dos llenados con los de la app y ajusta el factor de calibración.
+
+## Explorar sensores (como Car Scanner)
+En **MÁS DATOS → EXPLORAR SENSORES**, con el motor encendido y detenido. Pregunta qué módulos responden, el modo 09
+(VIN, calibración) y los identificadores propios de Nissan (servicios 21 y 22). Solo lee. El resultado se sube al
+Drive para convertir lo encontrado en indicadores nuevos.
+
+## GPS
+Cada fila del registro incluye latitud, longitud, velocidad GPS y altura, para comparar con el velocímetro y ver
+dónde pasó cada alerta.
 
 ## Notas
 - Tus umbrales iniciales: refrigerante 103 °C (aviso) / 108 °C (peligro), alternador < 13.2 V, turbo > 1.40 bar. Se ajustan después de ver los registros reales.

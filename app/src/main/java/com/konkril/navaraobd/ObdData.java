@@ -22,6 +22,35 @@ public class ObdData {
     public volatile List<String> lastDtcs = new ArrayList<>();
     public volatile long cycleMs;
 
+    // ---- GPS ----
+    public volatile double lat, lon, alt;
+    public volatile Double gpsKmh;
+    public volatile long gpsTime;
+    public boolean gpsFresh() { return System.currentTimeMillis() - gpsTime < 5000; }
+
+    // ---- consumo y viaje ----
+    public volatile double fuelLh;       // litros/hora estimados ahora
+    public volatile double tripKm, tripL;
+    public volatile long tripStart;
+    public static final double GAL = 3.78541;
+
+    public void resetTrip() { tripKm = 0; tripL = 0; fuelLh = 0; tripStart = System.currentTimeMillis(); }
+
+    /**
+     * La ECU de la YD25 no da el consumo (PID 5E), así que se estima con carga y RPM:
+     * cantidad inyectada ~ carga, multiplicada por las vueltas. Calibrado para ~30 L/h a plena
+     * carga a 4000 rpm y ~0.8 L/h en ralentí. El factor se ajusta comparando con tanques reales.
+     */
+    public static double estimateLh(Double rpm, Double load, double cal) {
+        if (rpm == null || load == null || rpm < 300) return 0;
+        return cal * rpm / 1000.0 * (0.55 + 7.0 * load / 100.0);
+    }
+
+    public double tripKmPerGal() { return tripL > 0.05 ? tripKm / (tripL / GAL) : 0; }
+    public double tripL100()     { return tripKm > 0.3 ? tripL * 100 / tripKm : 0; }
+    public double tripGal()      { return tripL / GAL; }
+    public double galPerHour()   { return fuelLh / GAL; }
+
     public Double get(String k) { return v.get(k); }
 
     /** Voltaje preferido: ATRV del adaptador, si no el de la ECU. */

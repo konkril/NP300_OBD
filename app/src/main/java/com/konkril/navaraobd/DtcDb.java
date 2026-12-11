@@ -86,6 +86,7 @@ public class DtcDb {
         a("P0673", "Bujía precalentamiento cilindro 3");
         a("P0674", "Bujía precalentamiento cilindro 4");
         a("P0700", "Transmisión: falla (ver módulo de caja)");
+        a("P102B", "Sensor de presión de escape: lee igual a la atmosférica (fuga, manguera del sensor suelta/rota o fuga en el escape)");
         a("P2002", "Filtro de partículas: eficiencia");
         a("P2135", "Sensor del acelerador: correlación A/B");
         a("P2138", "Sensor del pedal: correlación D/E");

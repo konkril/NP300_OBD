@@ -1,0 +1,105 @@
+package com.konkril.navaraobd;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.util.HashSet;
+import java.util.Set;
+
+/**
+ * Sube los registros a la carpeta NavaraOBD del Google Drive a través del
+ * script de Google (drive/NavaraOBD_Drive.gs). Si no hay internet, quedan en
+ * cola y se reintentan al próximo arranque.
+ */
+public class DriveUploader {
+    private static final String KEY = "pending_upload";
+    private static volatile boolean busy;
+
+    public static String url(Context c) {
+        String u = new Prefs(c).driveUrl();
+        return u.isEmpty() ? BuildConfig.DRIVE_URL : u;
+    }
+
+    public static boolean configured(Context c) { return url(c).startsWith("https://"); }
+
+    public static void enqueue(Context c, File f) {
+        SharedPreferences p = c.getSharedPreferences("navara_obd", Context.MODE_PRIVATE);
+        Set<String> s = new HashSet<>(p.getStringSet(KEY, new HashSet<>()));
+        s.add(f.getAbsolutePath());
+        p.edit().putStringSet(KEY, s).apply();
+    }
+
+    public static int pending(Context c) {
+        return c.getSharedPreferences("navara_obd", Context.MODE_PRIVATE).getStringSet(KEY, new HashSet<>()).size();
+    }
+
+    /** Intenta subir todo lo pendiente en un hilo aparte. */
+    public static void uploadPending(Context ctx) {
+        final Context c = ctx.getApplicationContext();
+        if (busy || !configured(c)) return;
+        busy = true;
+        new Thread(() -> {
+            try {
+                SharedPreferences p = c.getSharedPreferences("navara_obd", Context.MODE_PRIVATE);
+                Set<String> s = new HashSet<>(p.getStringSet(KEY, new HashSet<>()));
+                for (String path : new HashSet<>(s)) {
+                    File f = new File(path);
+                    if (!f.exists() || f.length() == 0 || upload(c, f)) {
+                        s.remove(path);
+                        p.edit().putStringSet(KEY, new HashSet<>(s)).apply();
+                    }
+                }
+            } finally {
+                busy = false;
+            }
+        }, "drive-upload").start();
+    }
+
+    static boolean upload(Context c, File f) {
+        HttpURLConnection con = null;
+        try {
+            String u = url(c);
+            u += (u.contains("?") ? "&" : "?") + "name=" + URLEncoder.encode(f.getName(), "UTF-8");
+            con = (HttpURLConnection) new URL(u).openConnection();
+            con.setInstanceFollowRedirects(false);   // Google redirige tras guardar; con eso basta
+            con.setConnectTimeout(15000);
+            con.setReadTimeout(30000);
+            con.setDoOutput(true);
+            con.setRequestMethod("POST");
+            con.setRequestProperty("Content-Type", "text/plain; charset=utf-8");
+            try (InputStream in = new FileInputStream(f); OutputStream out = con.getOutputStream()) {
+                byte[] b = new byte[16384];
+                int n;
+                while ((n = in.read(b)) > 0) out.write(b, 0, n);
+            }
+            int code = con.getResponseCode();
+            if (code >= 300 && code < 400) {
+                // Google guarda y redirige a la respuesta del script: se lee con GET
+                String loc = con.getHeaderField("Location");
+                con.disconnect();
+                if (loc == null) return false;
+                con = (HttpURLConnection) new URL(loc).openConnection();
+                con.setConnectTimeout(15000);
+                con.setReadTimeout(30000);
+                code = con.getResponseCode();
+            }
+            if (code != 200) return false;
+            InputStream in = con.getInputStream();
+            byte[] b = new byte[64];
+            int n = in.read(b);
+            String r = n > 0 ? new String(b, 0, n, "UTF-8").trim() : "";
+            return r.startsWith("OK");
+        } catch (Exception e) {
+            return false;
+        } finally {
+            if (con != null) con.disconnect();
+        }
+    }
+}
