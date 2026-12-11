@@ -129,10 +129,14 @@ public class ObdService extends Service {
     @Override public IBinder onBind(Intent intent) { return null; }
 
     // ---------- bucle principal ----------
-    private long lastSnap;
+    private long lastSnap, lastHist;
 
     private void loop() {
-        try { DriveUploader.recoverOrphans(this, null); } catch (Exception ignored) { }
+        try {
+            TripHistory.finishCurrent(this);              // viaje que quedó abierto al quitar la llave
+            TripHistory.backfill(this, prefs);            // una sola vez: viajes viejos
+            DriveUploader.recoverOrphans(this, null);
+        } catch (Exception ignored) { }
         while (alive) {
             String addr = prefs.deviceAddr();
             if (addr.isEmpty()) {
@@ -229,6 +233,10 @@ public class ObdService extends Service {
         log.row(d);
         long nowS = System.currentTimeMillis();
         if (lastSnap == 0) lastSnap = nowS;
+        if (nowS - lastHist > 60_000) {               // cada minuto: el viaje en curso, por si se corta la luz
+            lastHist = nowS;
+            TripHistory.saveCurrent(this, d, prefs.lim("fuel_price"));
+        }
         if (nowS - lastSnap > 5 * 60_000) {          // cada 5 min: copia parcial al Drive
             lastSnap = nowS;
             DriveUploader.uploadSnapshot(this, log.flushAll());
@@ -245,7 +253,13 @@ public class ObdService extends Service {
             long dt = Math.min(now - lastFuelT, 5000);
             d.tripL += lh * dt / 3_600_000.0;
             Double sp = d.get("speed");
-            if (sp != null) d.tripKm += sp * dt / 3_600_000.0;
+            if (sp != null) { d.tripKm += sp * dt / 3_600_000.0; d.tripMaxSpeed = Math.max(d.tripMaxSpeed, sp); }
+            Double cool = d.get("coolant");
+            if (cool != null) d.tripMaxCool = Math.max(d.tripMaxCool, cool);
+            if (d.engineRunning()) {
+                d.tripRunMs += dt;
+                if (sp == null || sp < 1) d.tripIdleMs += dt;
+            }
         }
         lastFuelT = now;
     }
@@ -465,6 +479,13 @@ public class ObdService extends Service {
     }
 
     private void closeTrip() {
+        if (d.tripStart > 0 && (d.tripKm >= 0.05 || d.tripRunMs >= 60_000)) {
+            TripHistory.saveCurrent(this, d, prefs.lim("fuel_price"));
+            TripHistory.finishCurrent(this);
+            File h = TripHistory.histFile(this);
+            DriveUploader.uploadSnapshot(this, h);      // historial al Drive para revisarlo
+        }
+        d.tripStart = 0;
         if (log.isOpen()) {
             double odo = prefs.lim("odo");
             if (odo > 0 && d.tripKm > 0.05) {

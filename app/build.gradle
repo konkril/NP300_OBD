@@ -10,8 +10,8 @@ android {
         applicationId 'com.konkril.navaraobd'
         minSdk 26          // la radio TS20 es Android 9 (SDK 28) aunque diga 10
         targetSdk 34
-        versionCode 5
-        versionName '1.4'
+        versionCode 6
+        versionName '1.5'
         // Enlace del script de Drive: viene del secreto DRIVE_URL de GitHub (no queda en el código público)
         buildConfigField 'String', 'DRIVE_URL', '"' + (System.getenv('DRIVE_URL') ?: '').replace('"', '') + '"'
     }

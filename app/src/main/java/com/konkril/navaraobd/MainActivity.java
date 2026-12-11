@@ -35,6 +35,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.File;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -50,7 +51,13 @@ public class MainActivity extends Activity implements ObdService.Listener {
     private TextView statusText, statusDot, banner, moreText, tripBar;
     private LinearLayout gaugesPanel;
     private ScrollView morePanel;
-    private Button btnMore;
+    private LinearLayout tripsPanel;
+    private int page = 0, period = 0;
+    private final TextView[] tabs = new TextView[3];
+    private final Button[] periodBtns = new Button[3];
+    private TextView tripsList, tripsExtra;
+    private final java.util.Map<String, TextView> tiles = new java.util.HashMap<>();
+    private long lastTripsRefresh;
     private GaugeView gRpm, gSpeed, gCool, gVolt, gBoost, gLoad, gFuel, gIat;
     private AlertDialog waitDlg;
 
@@ -74,8 +81,6 @@ public class MainActivity extends Activity implements ObdService.Listener {
         statusText.setPadding(dp(8), 0, dp(8), 0);
         top.addView(statusDot);
         top.addView(statusText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        btnMore = button("MÁS DATOS", v -> toggleMore());
-        top.addView(btnMore);
         top.addView(button("CÓDIGOS", v -> readCodes()));
         top.addView(button("REGISTROS", v -> showLogs()));
         top.addView(button("AJUSTES", v -> showSettings()));
@@ -100,7 +105,7 @@ public class MainActivity extends Activity implements ObdService.Listener {
         root.addView(tripBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // Contenido
-        FrameLayout content = new FrameLayout(this);
+        FrameLayout content = new SwipeFrame(this, dir -> showPage(Math.max(0, Math.min(2, page + dir))));
         gaugesPanel = new LinearLayout(this);
         gaugesPanel.setOrientation(LinearLayout.VERTICAL);
         gRpm = new GaugeView(this, "RPM", "rpm", 0, 5000, 0);
@@ -129,10 +134,30 @@ public class MainActivity extends Activity implements ObdService.Listener {
         morePanel.setVisibility(View.GONE);
         content.addView(morePanel);
 
+        tripsPanel = buildTripsPanel();
+        tripsPanel.setVisibility(View.GONE);
+        content.addView(tripsPanel);
+
         LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1);
         cl.topMargin = dp(6);
         root.addView(content, cl);
+
+        // Pestañas de abajo (también se cambia deslizando)
+        LinearLayout tabRow = new LinearLayout(this);
+        tabRow.setGravity(Gravity.CENTER);
+        String[] names = {"INDICADORES", "VEHÍCULO", "RECORRIDOS Y GASTOS"};
+        for (int i = 0; i < 3; i++) {
+            final int pg = i;
+            TextView t = text(names[i], 17, Color.GRAY);
+            t.setTypeface(Typeface.DEFAULT_BOLD);
+            t.setGravity(Gravity.CENTER);
+            t.setOnClickListener(v -> showPage(pg));
+            tabs[i] = t;
+            tabRow.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
+        }
+        root.addView(tabRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46)));
         setContentView(root);
+        showPage(0);
 
         askPermissions();
     }
@@ -231,7 +256,8 @@ public class MainActivity extends Activity implements ObdService.Listener {
         tripBar.setText(tripLine());
         gIat.set(iat, iat != null && iat > prefs.lim("iat_max") ? GaugeView.WARN : GaugeView.OK);
 
-        if (morePanel.getVisibility() == View.VISIBLE) moreText.setText(moreData());
+        if (page == 1) moreText.setText(moreData());
+        if (page == 2) refreshTrips();
     }
 
     private String tripLine() {
@@ -258,16 +284,135 @@ public class MainActivity extends Activity implements ObdService.Listener {
         return GaugeView.OK;
     }
 
-    private void toggleMore() {
-        boolean show = morePanel.getVisibility() != View.VISIBLE;
-        morePanel.setVisibility(show ? View.VISIBLE : View.GONE);
-        gaugesPanel.setVisibility(show ? View.GONE : View.VISIBLE);
-        btnMore.setText(show ? "INDICADORES" : "MÁS DATOS");
+    private void showPage(int p) {
+        page = p;
+        gaugesPanel.setVisibility(p == 0 ? View.VISIBLE : View.GONE);
+        morePanel.setVisibility(p == 1 ? View.VISIBLE : View.GONE);
+        tripsPanel.setVisibility(p == 2 ? View.VISIBLE : View.GONE);
+        for (int i = 0; i < 3; i++) {
+            tabs[i].setTextColor(i == p ? GaugeView.OK : Color.GRAY);
+            tabs[i].setText((i == p ? "● " : "○ ") + tabs[i].getText().toString().replaceAll("^[●○] ", ""));
+        }
+        lastTripsRefresh = 0;
         onUpdate();
+    }
+
+    // ======================= recorridos y gastos =======================
+    private LinearLayout buildTripsPanel() {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout periods = new LinearLayout(this);
+        String[] pn = {"HOY", "ESTA SEMANA", "ESTE MES"};
+        for (int i = 0; i < 3; i++) {
+            final int pi = i;
+            Button b = button(pn[i], v -> { period = pi; lastTripsRefresh = 0; refreshTrips(); });
+            b.setLayoutParams(new LinearLayout.LayoutParams(0, dp(56), 1));
+            periodBtns[i] = b;
+            periods.addView(b);
+        }
+        panel.addView(periods);
+
+        String[][] grid = {{"km", "KILÓMETROS"}, {"gal", "GALONES"}, {"rd", "GASTO RD$"},
+                           {"kmgal", "KM POR GALÓN"}, {"time", "MANEJANDO"}, {"trips", "VIAJES"}};
+        for (int r = 0; r < 2; r++) {
+            LinearLayout row = new LinearLayout(this);
+            for (int c = 0; c < 3; c++) {
+                String[] g = grid[r * 3 + c];
+                LinearLayout tile = new LinearLayout(this);
+                tile.setOrientation(LinearLayout.VERTICAL);
+                tile.setGravity(Gravity.CENTER);
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(Color.rgb(22, 26, 31));
+                bg.setCornerRadius(dp(14));
+                tile.setBackground(bg);
+                TextView val = text("--", 34, Color.WHITE);
+                val.setTypeface(Typeface.DEFAULT_BOLD);
+                val.setGravity(Gravity.CENTER);
+                TextView lab = text(g[1], 15, Color.rgb(160, 168, 176));
+                lab.setGravity(Gravity.CENTER);
+                tile.addView(val);
+                tile.addView(lab);
+                tiles.put(g[0], val);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1);
+                lp.setMargins(dp(4), dp(4), dp(4), dp(4));
+                row.addView(tile, lp);
+            }
+            panel.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        }
+
+        tripsExtra = text("", 18, Color.rgb(200, 206, 212));
+        tripsExtra.setGravity(Gravity.CENTER);
+        tripsExtra.setPadding(0, dp(4), 0, dp(4));
+        panel.addView(tripsExtra);
+
+        ScrollView sv = new ScrollView(this);
+        tripsList = text("", 17, Color.rgb(200, 206, 212));
+        tripsList.setTypeface(Typeface.MONOSPACE);
+        tripsList.setPadding(dp(12), 0, dp(12), dp(4));
+        sv.addView(tripsList);
+        panel.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.9f));
+        return panel;
+    }
+
+    private void refreshTrips() {
+        long now = System.currentTimeMillis();
+        if (now - lastTripsRefresh < 3000) return;
+        lastTripsRefresh = now;
+        for (int i = 0; i < 3; i++) {
+            GradientDrawable g = new GradientDrawable();
+            g.setColor(i == period ? Color.rgb(30, 110, 70) : Color.rgb(36, 42, 50));
+            g.setCornerRadius(dp(10));
+            periodBtns[i].setBackground(g);
+        }
+        double price = prefs.lim("fuel_price");
+        List<TripHistory.Trip> all = TripHistory.load(this);
+        if (d.ecuUp && d.tripStart > 0) all.add(TripHistory.fromLive(d, price));   // el viaje de ahora también cuenta
+        long from = TripHistory.periodStart(period);
+        TripHistory.Totals t = TripHistory.totals(all, from);
+
+        tiles.get("km").setText(String.format(Locale.US, "%,.1f", t.km));
+        tiles.get("gal").setText(String.format(Locale.US, "%.2f", t.gal));
+        tiles.get("rd").setText(price > 0 ? String.format(Locale.US, "%,.0f", t.cost) : "--");
+        tiles.get("kmgal").setText(t.kmPerGal() > 0 && t.km > 1 ? String.format(Locale.US, "%.1f", t.kmPerGal()) : "--");
+        long mins = Math.round(t.runMin);
+        tiles.get("time").setText(mins >= 60 ? (mins / 60) + " h " + (mins % 60) + " m" : mins + " min");
+        tiles.get("trips").setText(String.valueOf(t.trips));
+
+        StringBuilder ex = new StringBuilder();
+        if (t.runMin > 0.5) {
+            ex.append(String.format(Locale.US, "Velocidad promedio %.0f km/h  ·  máxima %.0f km/h  ·  en ralentí %.0f%% del tiempo",
+                    t.avgSpeed(), t.vmax, t.idlePct()));
+            if (period > 0 && t.km > 0) {
+                int days = (int) Math.max(1, (now - from) / 86_400_000L + 1);
+                ex.append(String.format(Locale.US, "\nPromedio por día: %.1f km · RD$ %,.0f", t.km / days, t.cost / days));
+            }
+        } else ex.append("Todavía no hay recorridos en este periodo.");
+        tripsExtra.setText(ex);
+
+        SimpleDateFormat df = new SimpleDateFormat("EEE dd/MM HH:mm", new Locale("es"));
+        StringBuilder l = new StringBuilder();
+        for (int i = all.size() - 1; i >= 0; i--) {
+            TripHistory.Trip x = all.get(i);
+            if (x.start < from) continue;
+            l.append(String.format(Locale.US, "%-16s %6.1f km  %5.2f gal  RD$ %,6.0f  %3.0f min%s%n",
+                    df.format(new java.util.Date(x.start)), x.km, x.gal, x.cost, x.runMin, x.live ? "  ← ahora" : ""));
+        }
+        tripsList.setText(l);
     }
 
     private String moreData() {
         StringBuilder s = new StringBuilder();
+        s.append("Nissan NP300 Frontier D23 · YD25DDTi 2488 cc · manual 6 vel. · 08/2016\n");
+        double odo = prefs.lim("odo"), oil = prefs.lim("oil_next");
+        if (odo > 0) {
+            double now = odo + d.tripKm;
+            s.append(line("Odómetro (estimado)", String.format(Locale.US, "%,.0f", now), "km"));
+            if (oil > 0) s.append(line("Cambio de aceite", oil - now > 0
+                    ? String.format(Locale.US, "faltan %,.0f km (a los %,.0f)", oil - now, oil)
+                    : String.format(Locale.US, "¡VENCIDO hace %,.0f km!", now - oil), ""));
+        } else s.append("(Pon el odómetro en AJUSTES para ver km y cambio de aceite)\n");
+        s.append('\n');
         s.append(line("Voltaje (adaptador OBD)", LogWriter.fmt(d.get("volt"), 2), "V"));
         s.append(line("Turbo (MAP − atmosférica)", LogWriter.fmt(d.boostBar(), 2), "bar"));
         s.append(line("Consumo estimado", d.ecuUp ? LogWriter.fmt(d.galPerHour(), 2) : "--", "gal/h"));

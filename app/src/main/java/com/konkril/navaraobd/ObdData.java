@@ -34,7 +34,13 @@ public class ObdData {
     public volatile long tripStart;
     public static final double GAL = 3.78541;
 
-    public void resetTrip() { tripKm = 0; tripL = 0; fuelLh = 0; tripStart = System.currentTimeMillis(); }
+    public volatile double tripMaxSpeed, tripMaxCool;
+    public volatile long tripIdleMs, tripRunMs;
+
+    public void resetTrip() {
+        tripKm = 0; tripL = 0; fuelLh = 0; tripStart = System.currentTimeMillis();
+        tripMaxSpeed = 0; tripMaxCool = 0; tripIdleMs = 0; tripRunMs = 0;
+    }
 
     /**
      * La ECU de la YD25 no da el consumo (PID 5E), así que se estima con carga y RPM:

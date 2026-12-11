@@ -32,6 +32,7 @@ public class Prefs {
         {"speed_max",  "Velocidad máxima (km/h, 0 = sin aviso)", "0"},
         {"fuel_cal",   "Consumo: factor de calibración (1.0 = de fábrica)", "1.0"},
         {"fuel_price", "Precio del gasoil (RD$ por galón, 0 = no mostrar)", "322"},
+        {"oil_next",   "Próximo cambio de aceite (km del odómetro)", "248600"},
         {"odo",        "Odómetro actual (km) · la app le suma cada viaje · 0 = no usar", "0"},
     };
 
