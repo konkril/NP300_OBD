@@ -54,9 +54,18 @@ public class ObdData {
     public Double get(String k) { return v.get(k); }
 
     /** Voltaje preferido: ATRV del adaptador, si no el de la ECU. */
+    /** El adaptador lee unos 0.65 V menos que la computadora (caída en el cable del OBD). Se ajusta solo. */
+    public volatile double atrvOffset = 0.65;
+
     public Double volts() {
+        Double n = v.get("n_volt");                 // el de la computadora es el real
         Double a = v.get("volt");
-        return a != null ? a : v.get("ecuvolt");
+        if (n != null) {
+            if (a != null && n > 11 && a > 10) atrvOffset = atrvOffset * 0.95 + (n - a) * 0.05;
+            return n;
+        }
+        if (a != null) return a + atrvOffset;
+        return v.get("ecuvolt");
     }
 
     /** Presión de turbo relativa en bar (MAP - atmosférica). */

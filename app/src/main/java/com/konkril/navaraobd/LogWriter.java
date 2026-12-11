@@ -61,6 +61,7 @@ public class LogWriter {
             StringBuilder h = new StringBuilder("fecha_hora,seg");
             for (Pid p : Pid.ALL) h.append(',').append(p.key);
             for (String e : EXTRA) h.append(',').append(e);
+            for (NPid n : NPid.ALL) h.append(',').append(n.key);
             h.append(",mil,dtc_count,ciclo_ms,alertas\n");
             csv.write(h.toString());
             start = System.currentTimeMillis();
@@ -89,7 +90,7 @@ public class LogWriter {
             StringBuilder r = new StringBuilder();
             r.append(ts.format(new Date(now))).append(',').append((now - start) / 1000);
             for (Pid p : Pid.ALL) r.append(',').append(fmt(d.get(p.key), p.decimals));
-            r.append(',').append(fmt(d.volts(), 2));
+            r.append(',').append(fmt(d.get("volt"), 2));      // ATRV del adaptador (n_volt va aparte)
             r.append(',').append(fmt(d.boostBar(), 2));
             r.append(',').append(fmt(d.fuelLh, 2));
             r.append(',').append(fmt(d.tripKm, 3));
@@ -100,6 +101,7 @@ public class LogWriter {
             r.append(',').append(g ? fmt(d.lon, 6) : "");
             r.append(',').append(g ? fmt(d.gpsKmh, 1) : "");
             r.append(',').append(g ? fmt(d.alt, 0) : "");
+            for (NPid n : NPid.ALL) r.append(',').append(fmt(d.get(n.key), n.decimals));
             r.append(',').append(d.mil == null ? "" : (d.mil ? "1" : "0"));
             r.append(',').append(d.dtcCount < 0 ? "" : String.valueOf(d.dtcCount));
             r.append(',').append(d.cycleMs);

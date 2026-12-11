@@ -55,7 +55,8 @@ public class ObdService extends Service {
     private final List<Pid> fast = new ArrayList<>(), slow = new ArrayList<>();
     private final int[] misses = new int[0x100];
     private final boolean[] everOk = new boolean[0x100];
-    private int cycle, slowIdx, rpmMiss, studyIdx;
+    private int cycle, slowIdx, rpmMiss, studyIdx, nIdx;
+    private final java.util.Map<String, Integer> nMiss = new java.util.HashMap<>();
     private long lastWidget, lastNotif, lastFuelT;
     private LocationManager locMgr;
     private LocationListener locListener;
@@ -192,7 +193,8 @@ public class ObdService extends Service {
         // Lectura inicial completa de los lentos
         for (Pid p : new ArrayList<>(slow)) readPid(p);
         readMil();
-        if (prefs.study() && !prefs.studyIds().isEmpty()) elm.raw("ATSH7E0", 1000);   // directo a la ECU del motor
+        elm.raw("ATSH7E0", 1000);   // directo a la ECU del motor (es la única que responde)
+        nIdx = 0; nMiss.clear();
         DriveUploader.uploadPending(this);      // por si quedó algo sin subir
         if (prefs.logging()) {
             log.open(d);
@@ -208,6 +210,7 @@ public class ObdService extends Service {
         for (Pid p : new ArrayList<>(fast)) readPid(p);
         if (!slow.isEmpty()) readPid(slow.get(slowIdx++ % slow.size()));
         if (cycle % 4 == 0) readVolts();
+        readNissan();
         studyStep();
         if (cycle % 30 == 29) readMil();
         cycle++;
@@ -245,6 +248,20 @@ public class ObdService extends Service {
             if (sp != null) d.tripKm += sp * dt / 3_600_000.0;
         }
         lastFuelT = now;
+    }
+
+    /** Un dato de Nissan por ciclo en rotación; el voltaje real, cada 3 ciclos. */
+    private void readNissan() throws IOException {
+        String id = cycle % 3 == 0 ? "1105" : NPid.ALL[nIdx++ % NPid.ALL.length].id;
+        if (nMiss.getOrDefault(id, 0) >= 5) return;            // esta ECU no lo da
+        int[] r = elm.query22(id);
+        boolean ok = false;
+        for (NPid n : NPid.ALL) {
+            if (!n.id.equals(id)) continue;
+            if (r == null || r.length < n.bytes) { d.v.remove(n.key); continue; }
+            try { d.v.put(n.key, n.f.calc(r)); ok = true; } catch (Exception ignored) { }
+        }
+        nMiss.put(id, ok ? 0 : nMiss.getOrDefault(id, 0) + 1);
     }
 
     /** Modo estudio: 3 datos de Nissan por ciclo, en rotación, guardados con el contexto del motor. */
@@ -389,7 +406,7 @@ public class ObdService extends Service {
         } finally {
             try {
                 elm.raw("ATH0", 1000);
-                elm.raw(prefs.study() || !studyIds.isEmpty() ? "ATSH7E0" : "ATSH7DF", 1000);
+                elm.raw("ATSH7E0", 1000);
             } catch (IOException ignored) { }
         }
         if (!studyIds.isEmpty()) {

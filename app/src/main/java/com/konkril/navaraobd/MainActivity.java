@@ -268,7 +268,7 @@ public class MainActivity extends Activity implements ObdService.Listener {
 
     private String moreData() {
         StringBuilder s = new StringBuilder();
-        s.append(line("Voltaje batería (adaptador)", LogWriter.fmt(d.get("volt"), 2), "V"));
+        s.append(line("Voltaje (adaptador OBD)", LogWriter.fmt(d.get("volt"), 2), "V"));
         s.append(line("Turbo (MAP − atmosférica)", LogWriter.fmt(d.boostBar(), 2), "bar"));
         s.append(line("Consumo estimado", d.ecuUp ? LogWriter.fmt(d.galPerHour(), 2) : "--", "gal/h"));
         s.append(line("GPS", d.gpsFresh() ? String.format(Locale.US, "%.5f, %.5f · %s km/h · %.0f m",
@@ -280,6 +280,11 @@ public class MainActivity extends Activity implements ObdService.Listener {
             else val = LogWriter.fmt(d.get(p.key), p.decimals);
             if (val.isEmpty()) val = "--";
             s.append(line(p.label, val, d.supported[p.pid] ? p.unit : ""));
+        }
+        s.append("\n— Datos propios de Nissan —\n");
+        for (NPid n : NPid.ALL) {
+            Double x = d.get(n.key);
+            s.append(line(n.label, x == null ? "--" : LogWriter.fmt(x, n.decimals), n.unit));
         }
         s.append('\n');
         s.append(line("Check engine", d.mil == null ? "--" : (d.mil ? "ENCENDIDO" : "apagado"), ""));

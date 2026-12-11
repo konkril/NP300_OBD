@@ -74,6 +74,17 @@ public class Elm327 {
         return lines(link.send(cmd, timeoutMs));
     }
 
+    /** Servicio 22 (Nissan). Devuelve los bytes de datos o null. */
+    public int[] query22(String id) throws IOException {
+        String want = "62" + id;
+        for (String l : lines(link.send("22" + id, 800))) {
+            String x = l.replace(" ", "");
+            int i = x.indexOf(want);
+            if (i >= 0) return hexBytes(x.substring(i + 6));
+        }
+        return null;
+    }
+
     public double batteryVolts() throws IOException {
         String r = clean(link.send("ATRV", 1500)).trim().replace("V", "").replace("v", "");
         try { return Double.parseDouble(r.split("\\s+")[0]); } catch (Exception e) { return Double.NaN; }
