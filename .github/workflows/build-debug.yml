@@ -25,7 +25,9 @@ jobs:
       - name: Compilar APK
         env:
           DRIVE_URL: ${{ secrets.DRIVE_URL }}
-        run: gradle assembleDebug --no-daemon --stacktrace
+        run: |
+          if [ -n "$DRIVE_URL" ]; then echo "DRIVE_URL: configurado"; else echo "DRIVE_URL: VACIO"; fi
+          gradle assembleDebug --no-daemon --stacktrace
 
       - name: Renombrar APK
         run: cp app/build/outputs/apk/debug/app-debug.apk NavaraOBD.apk
