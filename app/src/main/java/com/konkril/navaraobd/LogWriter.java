@@ -26,7 +26,7 @@ import java.util.Locale;
  */
 public class LogWriter {
     public static final String PUBLIC_DIR = Environment.DIRECTORY_DOWNLOADS + "/NavaraOBD";
-    private static final String[] EXTRA = {"volt", "boost_bar", "fuel_lh", "trip_km", "trip_l", "trip_gal", "lat", "lon", "gps_kmh", "alt_m"};
+    private static final String[] EXTRA = {"speed_real", "volt", "boost_bar", "fuel_lh", "trip_km", "trip_l", "trip_gal", "lat", "lon", "gps_kmh", "alt_m"};
 
     private final Context ctx;
     private BufferedWriter csv, ev, st;
@@ -90,6 +90,7 @@ public class LogWriter {
             StringBuilder r = new StringBuilder();
             r.append(ts.format(new Date(now))).append(',').append((now - start) / 1000);
             for (Pid p : Pid.ALL) r.append(',').append(fmt(d.get(p.key), p.decimals));
+            r.append(',').append(fmt(d.speedReal(), 1));
             r.append(',').append(fmt(d.get("volt"), 2));      // ATRV del adaptador (n_volt va aparte)
             r.append(',').append(fmt(d.boostBar(), 2));
             r.append(',').append(fmt(d.fuelLh, 2));

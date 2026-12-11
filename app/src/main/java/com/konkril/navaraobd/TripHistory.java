@@ -188,7 +188,7 @@ public class TripHistory {
                 long dt = prev == 0 ? 1000 : Math.min(ts - prev, 5000);
                 prev = ts;
                 Double rpm = num(p, iRpm), sp = num(p, iSp), load = num(p, iLoad), cool = num(p, iCool);
-                if (sp != null) { t.km += sp * dt / 3_600_000.0; t.vmax = Math.max(t.vmax, sp); }
+                if (sp != null) { sp *= ObdData.I.speedFactor; t.km += sp * dt / 3_600_000.0; t.vmax = Math.max(t.vmax, sp); }
                 if (cool != null) t.coolMax = Math.max(t.coolMax, cool);
                 if (rpm != null && rpm > 400) {
                     t.runMin += dt / 60000.0;

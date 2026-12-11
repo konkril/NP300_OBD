@@ -7,7 +7,28 @@ import android.content.SharedPreferences;
 public class Prefs {
     private final SharedPreferences p;
 
-    public Prefs(Context c) { p = c.getApplicationContext().getSharedPreferences("navara_obd", Context.MODE_PRIVATE); }
+    public Prefs(Context c) {
+        p = c.getApplicationContext().getSharedPreferences("navara_obd", Context.MODE_PRIVATE);
+        // v1.5: calibración del consumo con tus cargas reales (39 km/gal feb-may) y gomas 265/70R17
+        if (p.getInt("cfg_v", 0) < 15) {
+            p.edit().putString("fuel_cal", "1.29").putFloat("speed_factor", 1.10f).putInt("cfg_v", 15).apply();
+        }
+    }
+
+    /** Factor de velocidad real (GPS) / velocidad de la computadora. Se ajusta solo en carretera. */
+    public double speedFactor() { return p.getFloat("speed_factor", 1.10f); }
+    public void setSpeedFactor(double f) { p.edit().putFloat("speed_factor", (float) f).apply(); }
+
+    /** Galones "crudos" (sin calibrar) estimados desde el último llenado, y galones calibrados. */
+    public double fillRawGal() { return p.getFloat("fill_raw_gal", 0f); }
+    public double fillKm() { return p.getFloat("fill_km", 0f); }
+    public long fillTime() { return p.getLong("fill_time", 0); }
+    public void setFillProgress(double rawGal, double km) {
+        p.edit().putFloat("fill_raw_gal", (float) rawGal).putFloat("fill_km", (float) km).apply();
+    }
+    public void resetFill() {
+        p.edit().putFloat("fill_raw_gal", 0f).putFloat("fill_km", 0f).putLong("fill_time", System.currentTimeMillis()).apply();
+    }
 
     public String deviceAddr() { return p.getString("dev_addr", ""); }
     public String deviceName() { return p.getString("dev_name", ""); }
@@ -30,7 +51,8 @@ public class Prefs {
         {"iat_max",    "Aire de admisión máximo (°C)",           "65"},
         {"oil_max",    "Aceite máximo (°C)",                     "125"},
         {"speed_max",  "Velocidad máxima (km/h, 0 = sin aviso)", "0"},
-        {"fuel_cal",   "Consumo: factor de calibración (1.0 = de fábrica)", "1.0"},
+        {"fuel_cal",   "Consumo: factor de calibración (se ajusta solo al llenar el tanque)", "1.29"},
+        {"tank_gal",   "Capacidad del tanque (galones)", "21.1"},
         {"fuel_price", "Precio del gasoil (RD$ por galón, 0 = no mostrar)", "322"},
         {"oil_next",   "Próximo cambio de aceite (km del odómetro)", "248600"},
         {"odo",        "Odómetro actual (km) · la app le suma cada viaje · 0 = no usar", "0"},

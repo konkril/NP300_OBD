@@ -55,7 +55,7 @@ public class MainActivity extends Activity implements ObdService.Listener {
     private int page = 0, period = 0;
     private final TextView[] tabs = new TextView[3];
     private final Button[] periodBtns = new Button[3];
-    private TextView tripsList, tripsExtra;
+    private TextView tripsList, tripsExtra, tankLine;
     private final java.util.Map<String, TextView> tiles = new java.util.HashMap<>();
     private long lastTripsRefresh;
     private GaugeView gRpm, gSpeed, gCool, gVolt, gBoost, gLoad, gFuel, gIat;
@@ -65,6 +65,7 @@ public class MainActivity extends Activity implements ObdService.Listener {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         prefs = new Prefs(this);
+        if (!ObdService.isRunning()) { d.fillRawGal = prefs.fillRawGal(); d.fillKm = prefs.fillKm(); d.speedFactor = prefs.speedFactor(); }
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         
         LinearLayout root = new LinearLayout(this);
@@ -109,12 +110,12 @@ public class MainActivity extends Activity implements ObdService.Listener {
         gaugesPanel = new LinearLayout(this);
         gaugesPanel.setOrientation(LinearLayout.VERTICAL);
         gRpm = new GaugeView(this, "RPM", "rpm", 0, 5000, 0);
-        gSpeed = new GaugeView(this, "VELOCIDAD", "km/h", 0, 160, 0);
+        gSpeed = new GaugeView(this, "VELOCIDAD REAL", "km/h", 0, 160, 0);
         gCool = new GaugeView(this, "TEMP. MOTOR", "°C", 40, 120, 0);
         gVolt = new GaugeView(this, "BATERÍA", "voltios", 10, 16, 1);
         gBoost = new GaugeView(this, "TURBO", "bar", -0.2, 1.6, 2);
         gLoad = new GaugeView(this, "CARGA MOTOR", "%", 0, 100, 0);
-        gFuel = new GaugeView(this, "CONSUMO", "galones/hora", 0, 5, 2);
+        gFuel = new GaugeView(this, "CONSUMO DEL VIAJE", "km por galón", 0, 60, 1);
         gIat = new GaugeView(this, "AIRE ADMISIÓN", "°C", 0, 80, 0);
         gaugesPanel.addView(row(gRpm, gSpeed, gCool, gVolt), weight());
         gaugesPanel.addView(row(gBoost, gLoad, gFuel, gIat), weight());
@@ -123,7 +124,7 @@ public class MainActivity extends Activity implements ObdService.Listener {
         morePanel = new ScrollView(this);
         LinearLayout moreBox = new LinearLayout(this);
         moreBox.setOrientation(LinearLayout.VERTICAL);
-        Button bExp = button("EXPLORAR SENSORES (como Car Scanner)", v -> confirmExplore());
+        Button bExp = button("EXPLORAR SENSORES", v -> confirmExplore());
         bExp.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(60)));
         moreBox.addView(bExp);
         moreText = text("", 20, Color.WHITE);
@@ -242,7 +243,7 @@ public class MainActivity extends Activity implements ObdService.Listener {
 
         Double rpm = d.get("rpm"), cool = d.get("coolant"), v = d.volts(), boost = d.boostBar(), iat = d.get("iat");
         gRpm.set(rpm, rpm != null && rpm > prefs.lim("rpm_max") ? GaugeView.WARN : GaugeView.OK);
-        gSpeed.set(d.get("speed"), GaugeView.OK);
+        gSpeed.set(d.speedReal(), GaugeView.OK);
         int cl = GaugeView.OK;
         if (cool != null) {
             if (cool >= prefs.lim("cool_crit")) cl = GaugeView.CRIT;
@@ -252,7 +253,7 @@ public class MainActivity extends Activity implements ObdService.Listener {
         gVolt.set(v, levelFor("volt", "volth"));
         gBoost.set(boost, boost != null && boost > prefs.lim("boost_max") ? GaugeView.WARN : GaugeView.OK);
         gLoad.set(d.get("load"), GaugeView.OK);
-        gFuel.set(d.ecuUp ? d.galPerHour() : null, GaugeView.OK);
+        gFuel.set(d.ecuUp && d.tripKm > 0.5 && d.tripKmPerGal() > 0 ? d.tripKmPerGal() : null, GaugeView.OK);
         tripBar.setText(tripLine());
         gIat.set(iat, iat != null && iat > prefs.lim("iat_max") ? GaugeView.WARN : GaugeView.OK);
 
@@ -270,11 +271,9 @@ public class MainActivity extends Activity implements ObdService.Listener {
             s.append(String.format(Locale.US, "  ·  %.1f km/gal", d.tripKmPerGal()));
         double price = prefs.lim("fuel_price");
         if (price > 0) s.append(String.format(Locale.US, "  ·  RD$ %,.0f", d.tripGal() * price));
-        Double sp = d.get("speed");
-        if (sp != null && sp > 5 && d.fuelLh > 0)
-            s.append(String.format(Locale.US, "  ·  ahora %.0f km/gal", sp / (d.fuelLh / ObdData.GAL)));
+
         double odo = prefs.lim("odo");
-        if (odo > 0) s.append(String.format(Locale.US, "  ·  ODO %,.0f", odo + d.tripKm));
+        if (odo > 0) s.append(String.format(Locale.US, "  ·  ODO %,.0f", odo + d.tripKmObd));
         return s.toString();
     }
 
@@ -341,6 +340,20 @@ public class MainActivity extends Activity implements ObdService.Listener {
             panel.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         }
 
+        LinearLayout tankRow = new LinearLayout(this);
+        tankRow.setGravity(Gravity.CENTER_VERTICAL);
+        tankLine = text("", 18, Color.WHITE);
+        tankLine.setPadding(dp(8), 0, dp(8), 0);
+        tankRow.addView(tankLine, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        Button bFill = button("⛽ LLENÉ EL TANQUE", v -> fillDialog());
+        bFill.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(56)));
+        GradientDrawable fb = new GradientDrawable();
+        fb.setColor(Color.rgb(30, 110, 70));
+        fb.setCornerRadius(dp(10));
+        bFill.setBackground(fb);
+        tankRow.addView(bFill);
+        panel.addView(tankRow);
+
         tripsExtra = text("", 18, Color.rgb(200, 206, 212));
         tripsExtra.setGravity(Gravity.CENTER);
         tripsExtra.setPadding(0, dp(4), 0, dp(4));
@@ -353,6 +366,84 @@ public class MainActivity extends Activity implements ObdService.Listener {
         sv.addView(tripsList);
         panel.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.9f));
         return panel;
+    }
+
+    private String tankStatus() {
+        if (prefs.fillTime() == 0) return "Tanque: toca el botón la próxima vez que llenes y la app empieza a contar.";
+        double used = d.fillRawGal * prefs.lim("fuel_cal");
+        double tank = prefs.lim("tank_gal");
+        double left = Math.max(0, tank - used);
+        double kmg = d.fillKm > 20 && used > 0.3 ? d.fillKm / used : 43;
+        return String.format(Locale.US, "Tanque: usados %.1f gal desde el %s · quedan ≈ %.1f gal ≈ %,.0f km",
+                used, new SimpleDateFormat("dd/MM", Locale.US).format(new java.util.Date(prefs.fillTime())), left, left * kmg);
+    }
+
+    /** Al llenar: con los galones reales la app ajusta sola su cálculo de consumo. */
+    private void fillDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(8), dp(20), dp(8));
+        EditText eGal = field(box, "Galones que echaste (hasta que la bomba cortó)", "");
+        EditText eRd = field(box, "Monto pagado RD$ (opcional, actualiza el precio)", "");
+        EditText eOdo = field(box, "Odómetro del tablero (opcional)", "");
+        new AlertDialog.Builder(this).setTitle("⛽ Llené el tanque").setView(box)
+                .setPositiveButton("Guardar", (x, y) -> saveFill(num(eGal), num(eRd), num(eOdo)))
+                .setNegativeButton("Cancelar", null).show();
+    }
+
+    private EditText field(LinearLayout box, String label, String val) {
+        TextView t = text(label, 16, Color.LTGRAY);
+        t.setPadding(0, dp(10), 0, 0);
+        box.addView(t);
+        EditText e = new EditText(this);
+        e.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        e.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
+        e.setText(val);
+        box.addView(e);
+        return e;
+    }
+
+    private static double num(EditText e) {
+        try { return Double.parseDouble(e.getText().toString().trim().replace(",", "")); } catch (Exception x) { return 0; }
+    }
+
+    private void saveFill(double gal, double rd, double odoIn) {
+        if (gal <= 0) { toast("Pon los galones"); return; }
+        boolean first = prefs.fillTime() == 0;
+        double raw = d.fillRawGal, km = d.fillKm, oldCal = prefs.lim("fuel_cal"), newCal = oldCal;
+        StringBuilder msg = new StringBuilder();
+        if (!first && raw > 2) {
+            double c = Math.max(0.7, Math.min(2.0, gal / raw));
+            newCal = raw >= 8 ? c : (oldCal + c) / 2;          // tanques cortos pesan la mitad
+            prefs.setLim("fuel_cal", String.format(Locale.US, "%.3f", newCal));
+            msg.append(String.format(Locale.US, "Desde el llenado anterior: %.0f km reales con %.2f galones = %.1f km/gal.%n"
+                    + "La app había calculado %.2f gal; calibración ajustada de %.2f a %.2f.", km, gal, km / gal, raw * oldCal, oldCal, newCal));
+        } else if (first) {
+            msg.append("Listo. Desde ahora la app cuenta lo que gastas hasta el próximo llenado y se calibra sola.");
+        } else {
+            msg.append("Guardado. Fue muy poco recorrido para calibrar; se usará en el próximo llenado.");
+        }
+        if (rd > 0) {
+            prefs.setLim("fuel_price", String.format(Locale.US, "%.2f", rd / gal));
+            msg.append(String.format(Locale.US, "%nPrecio actualizado: RD$ %.2f por galón.", rd / gal));
+        }
+        if (odoIn > 0) prefs.setLim("odo", String.format(Locale.US, "%.0f", odoIn - d.tripKmObd));
+        try {
+            File f = new File(getFilesDir(), "navara_llenados.csv");
+            boolean isNew = !f.exists();
+            try (java.io.FileWriter w = new java.io.FileWriter(f, true)) {
+                if (isNew) w.write("fecha,galones,rd,precio,odometro,km_reales,km_gal_real,galones_app,calibracion\n");
+                w.write(String.format(Locale.US, "%s,%.3f,%.0f,%.2f,%.0f,%.1f,%.1f,%.3f,%.3f%n",
+                        new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(new java.util.Date()), gal, rd,
+                        rd > 0 ? rd / gal : 0, odoIn, first ? 0 : km, first || gal <= 0 ? 0 : km / gal, raw * oldCal, newCal));
+            }
+            DriveUploader.uploadSnapshot(this, f);
+        } catch (Exception ignored) { }
+        d.fillRawGal = 0; d.fillKm = 0;
+        prefs.resetFill();
+        new AlertDialog.Builder(this).setTitle("⛽ Tanque lleno").setMessage(msg.toString()).setPositiveButton("OK", null).show();
+        lastTripsRefresh = 0;
+        refreshTrips();
     }
 
     private void refreshTrips() {
@@ -389,6 +480,7 @@ public class MainActivity extends Activity implements ObdService.Listener {
             }
         } else ex.append("Todavía no hay recorridos en este periodo.");
         tripsExtra.setText(ex);
+        tankLine.setText(tankStatus());
 
         SimpleDateFormat df = new SimpleDateFormat("EEE dd/MM HH:mm", new Locale("es"));
         StringBuilder l = new StringBuilder();
@@ -403,45 +495,53 @@ public class MainActivity extends Activity implements ObdService.Listener {
 
     private String moreData() {
         StringBuilder s = new StringBuilder();
-        s.append("Nissan NP300 Frontier D23 · YD25DDTi 2488 cc · manual 6 vel. · 08/2016\n");
+        s.append("Nissan NP300 Frontier D23 · YD25DDTi 2488 cc · manual 6 vel. · 08/2016 · gomas 265/70R17\n");
         double odo = prefs.lim("odo"), oil = prefs.lim("oil_next");
         if (odo > 0) {
-            double now = odo + d.tripKm;
-            s.append(line("Odómetro (estimado)", String.format(Locale.US, "%,.0f", now), "km"));
-            if (oil > 0) s.append(line("Cambio de aceite", oil - now > 0
-                    ? String.format(Locale.US, "faltan %,.0f km (a los %,.0f)", oil - now, oil)
-                    : String.format(Locale.US, "¡VENCIDO hace %,.0f km!", now - oil), ""));
+            double now = odo + d.tripKmObd;
+            s.append(line("Odómetro del tablero", String.format(Locale.US, "%,.0f", now), "km"));
+            if (oil > 0) {
+                double left = oil - now;
+                s.append(line("Cambio de aceite", left > 0
+                        ? String.format(Locale.US, "faltan %,.0f km de tablero (≈ %,.0f km reales)", left, left * d.speedFactor)
+                        : String.format(Locale.US, "¡VENCIDO hace %,.0f km!", -left), ""));
+            }
         } else s.append("(Pon el odómetro en AJUSTES para ver km y cambio de aceite)\n");
+        s.append(line("Corrección de velocidad (GPS)", String.format(Locale.US, "+%.1f %%", (d.speedFactor - 1) * 100),
+                "el tablero marca de menos"));
         s.append('\n');
-        s.append(line("Voltaje (adaptador OBD)", LogWriter.fmt(d.get("volt"), 2), "V"));
-        s.append(line("Turbo (MAP − atmosférica)", LogWriter.fmt(d.boostBar(), 2), "bar"));
-        s.append(line("Consumo estimado", d.ecuUp ? LogWriter.fmt(d.galPerHour(), 2) : "--", "gal/h"));
-        s.append(line("GPS", d.gpsFresh() ? String.format(Locale.US, "%.5f, %.5f · %s km/h · %.0f m",
-                d.lat, d.lon, LogWriter.fmt(d.gpsKmh, 0), d.alt) : "sin señal", ""));
-        for (Pid p : Pid.ALL) {
-            String val;
-            if (!d.ecuUp) val = "--";
-            else if (!d.supported[p.pid]) val = "no lo da la ECU";
-            else val = LogWriter.fmt(d.get(p.key), p.decimals);
-            if (val.isEmpty()) val = "--";
-            s.append(line(p.label, val, d.supported[p.pid] ? p.unit : ""));
+        s.append("— Motor —\n");
+        if (!d.ecuUp) s.append("(conecta y pon el contacto en ON para ver los datos)\n");
+        else {
+            Double sr = d.speedReal();
+            if (sr != null) s.append(line("Velocidad real / computadora", String.format(Locale.US, "%.0f / %s", sr,
+                    LogWriter.fmt(d.get("speed"), 0)), "km/h"));
+            for (Pid p : Pid.ALL) {
+                if (!d.supported[p.pid] || p.key.equals("speed")) continue;
+                Double x = d.get(p.key);
+                if (x == null) continue;
+                s.append(line(p.label, LogWriter.fmt(x, p.decimals), p.unit));
+            }
+            Double b = d.boostBar();
+            if (b != null) s.append(line("Turbo", LogWriter.fmt(b, 2), "bar"));
+            s.append(line("Consumo ahora", LogWriter.fmt(d.galPerHour(), 2), "gal/h"));
+            boolean any = false;
+            for (NPid n : NPid.ALL) {
+                Double x = d.get(n.key);
+                if (x == null) continue;
+                if (!any) { s.append("\n— Datos propios de Nissan —\n"); any = true; }
+                s.append(line(n.label, LogWriter.fmt(x, n.decimals), n.unit));
+            }
         }
-        s.append("\n— Datos propios de Nissan —\n");
-        for (NPid n : NPid.ALL) {
-            Double x = d.get(n.key);
-            s.append(line(n.label, x == null ? "--" : LogWriter.fmt(x, n.decimals), n.unit));
-        }
-        s.append('\n');
+        s.append("\n— Estado —\n");
         s.append(line("Check engine", d.mil == null ? "--" : (d.mil ? "ENCENDIDO" : "apagado"), ""));
-        s.append(line("Códigos guardados", d.dtcCount < 0 ? "--" : String.valueOf(d.dtcCount), ""));
-        if (!d.lastDtcs.isEmpty()) s.append(line("Últimos leídos", String.join(" ", d.lastDtcs), ""));
-        s.append(line("Protocolo", d.protocol.isEmpty() ? "--" : d.protocol, ""));
-        s.append(line("Adaptador", d.elmVersion.isEmpty() ? "--" : d.elmVersion, ""));
-        s.append(line("Escáner elegido", prefs.deviceName().isEmpty() ? "ninguno" : prefs.deviceName() + " " + prefs.deviceAddr(), ""));
+        Double v = d.volts();
+        if (v != null) s.append(line("Batería", LogWriter.fmt(v, 2), "V"));
+        if (d.gpsFresh()) s.append(line("GPS", String.format(Locale.US, "%s km/h · altura %.0f m", LogWriter.fmt(d.gpsKmh, 0), d.alt), ""));
+        s.append(line("Adaptador", d.elmVersion.isEmpty() ? "--" : d.elmVersion + " · " + d.protocol, ""));
         s.append(line("Subida al Drive", DriveUploader.configured(this)
                 ? (DriveUploader.pending(this) == 0 ? "al día" : DriveUploader.pending(this) + " archivo(s) en cola") : "sin configurar", ""));
-        s.append(line("Modo estudio", prefs.study() ? "activo · " + prefs.studyIds().size() + " datos de Nissan" : "apagado", ""));
-        s.append(line("Ciclo de lectura", d.cycleMs > 0 ? String.valueOf(d.cycleMs) : "--", "ms"));
+        s.append(line("Modo estudio", prefs.study() ? "activo" : "apagado", ""));
         return s.toString();
     }
 
@@ -452,43 +552,171 @@ public class MainActivity extends Activity implements ObdService.Listener {
     }
 
     // ======================= códigos de falla =======================
+    // ======================= pantalla de códigos =======================
+    private android.app.Dialog dtcDlg;
+    private LinearLayout dtcEngine, dtcModules;
+    private TextView dtcMil, dtcStatus;
+
     private void readCodes() {
         if (!ObdService.isRunning()) { toast("Primero conecta el Veepeak"); return; }
-        waitDlg = new AlertDialog.Builder(this).setTitle("Códigos de falla")
-                .setMessage("Leyendo la computadora del motor…").setNegativeButton("Cerrar", null).show();
+        if (dtcDlg == null || !dtcDlg.isShowing()) buildDtcScreen();
+        dtcStatus.setText("Leyendo la computadora del motor…");
         ObdService.request("READ_DTC");
+    }
+
+    private void buildDtcScreen() {
+        dtcDlg = new android.app.Dialog(this, android.R.style.Theme_Material_NoActionBar_Fullscreen);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.BLACK);
+        root.setPadding(dp(12), dp(8), dp(12), dp(8));
+
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = text("CÓDIGOS DE FALLA", 24, Color.WHITE);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        head.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        head.addView(button("LEER MOTOR", v -> { dtcStatus.setText("Leyendo…"); ObdService.request("READ_DTC"); }));
+        head.addView(button("BORRAR MOTOR", v -> confirmClear()));
+        head.addView(button("OTROS MÓDULOS", v -> confirmModules()));
+        head.addView(button("✕ CERRAR", v -> dtcDlg.dismiss()));
+        root.addView(head, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(64)));
+
+        dtcMil = text("", 22, Color.WHITE);
+        dtcMil.setTypeface(Typeface.DEFAULT_BOLD);
+        dtcMil.setGravity(Gravity.CENTER);
+        dtcMil.setPadding(dp(8), dp(10), dp(8), dp(10));
+        root.addView(dtcMil);
+        dtcStatus = text("", 17, Color.rgb(160, 168, 176));
+        dtcStatus.setPadding(dp(4), dp(4), dp(4), dp(4));
+        root.addView(dtcStatus);
+
+        ScrollView sv = new ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.addView(section("MOTOR"));
+        dtcEngine = new LinearLayout(this);
+        dtcEngine.setOrientation(LinearLayout.VERTICAL);
+        box.addView(dtcEngine);
+        box.addView(section("OTROS MÓDULOS (bolsas de aire, tablero, ABS, carrocería)"));
+        dtcModules = new LinearLayout(this);
+        dtcModules.setOrientation(LinearLayout.VERTICAL);
+        TextView hint = text("Toca OTROS MÓDULOS para buscarlos (tarda 1–2 minutos, solo lectura).", 17, Color.GRAY);
+        hint.setPadding(dp(8), dp(4), dp(8), dp(8));
+        dtcModules.addView(hint);
+        box.addView(dtcModules);
+        sv.addView(box);
+        root.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        dtcDlg.setContentView(root);
+        dtcDlg.show();
+        setMil();
+    }
+
+    private TextView section(String t) {
+        TextView v = text(t, 18, GaugeView.OK);
+        v.setTypeface(Typeface.DEFAULT_BOLD);
+        v.setPadding(dp(4), dp(14), dp(4), dp(6));
+        return v;
+    }
+
+    private void setMil() {
+        if (dtcMil == null) return;
+        boolean on = Boolean.TRUE.equals(d.mil);
+        dtcMil.setText(d.mil == null ? "Check engine: --" : on ? "⚠ CHECK ENGINE ENCENDIDO" : "✓ Check engine apagado");
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(on ? Color.rgb(120, 20, 20) : Color.rgb(20, 70, 40));
+        g.setCornerRadius(dp(12));
+        dtcMil.setBackground(g);
+    }
+
+    /** Tarjeta de un código: grande, con color según su estado. */
+    private View dtcCard(String code, String desc, String state) {
+        LinearLayout c = new LinearLayout(this);
+        c.setGravity(Gravity.CENTER_VERTICAL);
+        c.setPadding(dp(14), dp(10), dp(14), dp(10));
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(Color.rgb(22, 26, 31));
+        g.setCornerRadius(dp(12));
+        int col = state.startsWith("ACTIVO") || state.equals("guardado") ? GaugeView.CRIT
+                : state.equals("pendiente") ? GaugeView.WARN : Color.rgb(140, 148, 156);
+        g.setStroke(dp(2), col);
+        c.setBackground(g);
+        TextView tc = text(code, 28, col);
+        tc.setTypeface(Typeface.DEFAULT_BOLD);
+        tc.setMinWidth(dp(170));
+        c.addView(tc);
+        LinearLayout right = new LinearLayout(this);
+        right.setOrientation(LinearLayout.VERTICAL);
+        TextView td = text(desc, 19, Color.WHITE);
+        TextView ts = text(state.toUpperCase(Locale.US), 15, col);
+        right.addView(td);
+        right.addView(ts);
+        c.addView(right, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, dp(4), 0, dp(4));
+        c.setLayoutParams(lp);
+        return c;
+    }
+
+    private View okCard(String t) {
+        TextView v = text("✓ " + t, 19, GaugeView.OK);
+        v.setPadding(dp(14), dp(10), dp(14), dp(10));
+        return v;
     }
 
     @Override public void onDtc(List<String> stored, List<String> pending, String msg) {
         if (waitDlg != null) { waitDlg.dismiss(); waitDlg = null; }
         if (isFinishing()) return;
-        StringBuilder s = new StringBuilder();
-        if (msg != null) s.append(msg).append("\n\n");
-        if (stored != null) {
-            s.append("Check engine: ").append(Boolean.TRUE.equals(d.mil) ? "ENCENDIDO" : "apagado").append("\n\n");
-            s.append("GUARDADOS (").append(stored.size()).append("):\n");
-            if (stored.isEmpty()) s.append("  ninguno ✓\n");
-            for (String c : stored) s.append("  ").append(c).append(" – ").append(DtcDb.describe(c)).append('\n');
-            s.append("\nPENDIENTES (").append(pending == null ? 0 : pending.size()).append("):\n");
-            if (pending == null || pending.isEmpty()) s.append("  ninguno ✓\n");
-            else for (String c : pending) s.append("  ").append(c).append(" – ").append(DtcDb.describe(c)).append('\n');
-            s.append("\n(Quedan anotados en el registro del viaje)");
+        if (dtcDlg == null || !dtcDlg.isShowing()) buildDtcScreen();
+        setMil();
+        dtcStatus.setText(msg != null ? msg : "Leído a las " + new SimpleDateFormat("HH:mm", Locale.US).format(new java.util.Date())
+                + " · quedan anotados en el registro del viaje");
+        if (stored == null) return;
+        dtcEngine.removeAllViews();
+        for (String c : stored) dtcEngine.addView(dtcCard(c, DtcDb.describe(c), "guardado"));
+        if (pending != null) for (String c : pending) dtcEngine.addView(dtcCard(c, DtcDb.describe(c), "pendiente"));
+        if (stored.isEmpty() && (pending == null || pending.isEmpty())) dtcEngine.addView(okCard("Sin códigos en el motor"));
+    }
+
+    private void confirmModules() {
+        if (!d.ecuUp) { toast("Pon el contacto en ON y espera a que diga En línea"); return; }
+        new AlertDialog.Builder(this).setTitle("Leer otros módulos")
+                .setMessage("La app buscará la bolsa de aire, el tablero, el ABS y la carrocería y les pedirá sus códigos.\n\n"
+                        + "Solo lee, no borra nada. Tarda 1 a 2 minutos; hazlo detenido.")
+                .setPositiveButton("Buscar", (x, y) -> {
+                    dtcModules.removeAllViews();
+                    dtcStatus.setText("Buscando módulos…");
+                    ObdService.request("MODULES");
+                })
+                .setNegativeButton("Cancelar", null).show();
+    }
+
+    @Override public void onProgress(String msg) {
+        if (dtcStatus != null) dtcStatus.setText(msg);
+    }
+
+    @Override public void onModules(List<ModuleScan.Module> mods, String msg) {
+        if (dtcDlg == null || !dtcDlg.isShowing()) buildDtcScreen();
+        dtcModules.removeAllViews();
+        dtcStatus.setText(msg != null ? msg : mods.size() + " módulo(s) contestaron · resultado guardado y enviado al Drive");
+        for (ModuleScan.Module m : mods) {
+            TextView name = text(m.name, 19, Color.WHITE);
+            name.setTypeface(Typeface.DEFAULT_BOLD);
+            name.setPadding(dp(8), dp(10), dp(8), dp(2));
+            dtcModules.addView(name);
+            if (!m.dtcRead) dtcModules.addView(okCard("Contestó, pero no entrega códigos de esta forma (lo reviso con el archivo)"));
+            else if (m.dtcs.isEmpty()) dtcModules.addView(okCard("Sin códigos"));
+            for (ModuleScan.Dtc t : m.dtcs) dtcModules.addView(dtcCard(t.code, ModuleScan.describe(t.code, m), t.state));
         }
-        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("Códigos de falla")
-                .setMessage(s.toString()).setPositiveButton("Cerrar", null);
-        if (stored != null && (!stored.isEmpty() || (pending != null && !pending.isEmpty()) || Boolean.TRUE.equals(d.mil)))
-            b.setNeutralButton("Borrar códigos", (x, y) -> confirmClear());
-        b.show();
     }
 
     private void confirmClear() {
-        new AlertDialog.Builder(this).setTitle("¿Borrar códigos?")
+        new AlertDialog.Builder(this).setTitle("¿Borrar códigos del motor?")
                 .setMessage("Apaga el check engine y reinicia los monitores de emisiones.\n\n"
                         + "Hazlo con el motor APAGADO y el contacto en ON. Si la falla es real, el código volverá.\n\n"
-                        + "Recomendado: anota o sube el registro antes de borrar.")
+                        + "No borra los de la bolsa de aire ni de otros módulos.")
                 .setPositiveButton("Sí, borrar", (x, y) -> {
-                    waitDlg = new AlertDialog.Builder(this).setTitle("Códigos de falla")
-                            .setMessage("Borrando…").setNegativeButton("Cerrar", null).show();
+                    dtcStatus.setText("Borrando…");
                     ObdService.request("CLEAR_DTC");
                 })
                 .setNegativeButton("Cancelar", null).show();

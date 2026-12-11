@@ -49,7 +49,7 @@ public class AlertEngine {
         if (iat != null && iat > p.lim("iat_max")) raw.add(new Alert("iat", WARN, f("Aire de admisión caliente: %.0f°C", iat)));
         Double oil = d.get("oil");
         if (oil != null && oil > p.lim("oil_max")) raw.add(new Alert("oil", CRIT, f("Aceite muy caliente: %.0f°C", oil)));
-        Double spd = d.get("speed");
+        Double spd = d.speedReal();
         double smax = p.lim("speed_max");
         if (spd != null && smax > 0 && spd > smax) raw.add(new Alert("speed", WARN, f("Velocidad: %.0f km/h", spd)));
         if (Boolean.TRUE.equals(d.mil)) {

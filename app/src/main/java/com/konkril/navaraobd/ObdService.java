@@ -34,6 +34,8 @@ public class ObdService extends Service {
         void onUpdate();
         void onDtc(List<String> stored, List<String> pending, String msg);
         default void onInfo(String title, String msg) { }
+        default void onModules(List<ModuleScan.Module> mods, String msg) { }
+        default void onProgress(String msg) { }
     }
 
     public static final CopyOnWriteArrayList<Listener> listeners = new CopyOnWriteArrayList<>();
@@ -99,6 +101,9 @@ public class ObdService extends Service {
             try { startForeground(1, n); } catch (Exception ignored) { }
         }
         startGps();
+        d.speedFactor = prefs.speedFactor();
+        d.fillRawGal = prefs.fillRawGal();
+        d.fillKm = prefs.fillKm();
         alive = true;
         worker = new Thread(this::loop, "obd-worker");
         worker.start();
@@ -236,6 +241,8 @@ public class ObdService extends Service {
         if (nowS - lastHist > 60_000) {               // cada minuto: el viaje en curso, por si se corta la luz
             lastHist = nowS;
             TripHistory.saveCurrent(this, d, prefs.lim("fuel_price"));
+            prefs.setFillProgress(d.fillRawGal, d.fillKm);
+            prefs.setSpeedFactor(d.speedFactor);
         }
         if (nowS - lastSnap > 5 * 60_000) {          // cada 5 min: copia parcial al Drive
             lastSnap = nowS;
@@ -246,14 +253,22 @@ public class ObdService extends Service {
 
     private void accumulateTrip() {
         long now = System.currentTimeMillis();
-        double lh = ObdData.estimateLh(d.get("rpm"), d.get("load"), prefs.lim("fuel_cal"));
+        double raw = ObdData.estimateLh(d.get("rpm"), d.get("load"), 1.0);
+        double lh = raw * prefs.lim("fuel_cal");
         d.fuelLh = lh;
         d.v.put("fuel_lh", lh);
+        calibrateSpeed();
         if (lastFuelT > 0) {
             long dt = Math.min(now - lastFuelT, 5000);
             d.tripL += lh * dt / 3_600_000.0;
-            Double sp = d.get("speed");
-            if (sp != null) { d.tripKm += sp * dt / 3_600_000.0; d.tripMaxSpeed = Math.max(d.tripMaxSpeed, sp); }
+            d.fillRawGal += raw * dt / 3_600_000.0 / ObdData.GAL;
+            Double spObd = d.get("speed"), sp = d.speedReal();
+            if (sp != null) {
+                d.tripKm += sp * dt / 3_600_000.0;
+                d.tripKmObd += spObd * dt / 3_600_000.0;
+                d.fillKm += sp * dt / 3_600_000.0;
+                d.tripMaxSpeed = Math.max(d.tripMaxSpeed, sp);
+            }
             Double cool = d.get("coolant");
             if (cool != null) d.tripMaxCool = Math.max(d.tripMaxCool, cool);
             if (d.engineRunning()) {
@@ -292,6 +307,15 @@ public class ObdService extends Service {
                 if (i >= 0) { log.study(id, x.substring(i + 6), d); break; }
             }
         }
+    }
+
+    /** En carretera, compara la velocidad de la computadora con la del GPS y ajusta el factor poco a poco. */
+    private void calibrateSpeed() {
+        Double sp = d.get("speed"), g = d.gpsKmh;
+        if (sp == null || g == null || !d.gpsFresh() || sp < 40 || g < 40) return;
+        double ratio = g / sp;
+        if (ratio < 0.85 || ratio > 1.3) return;                // lectura rara (túnel, curva cerrada)
+        d.speedFactor = d.speedFactor * 0.995 + ratio * 0.005;
     }
 
     private void readPid(Pid p) throws IOException {
@@ -336,7 +360,8 @@ public class ObdService extends Service {
         String cmd;
         while ((cmd = commands.poll()) != null) {
             if (!d.ecuUp) {
-                postDtc(null, null, "Pon el contacto en ON (o arranca) para leer la computadora.");
+                if (cmd.equals("MODULES")) main.post(() -> { for (Listener l : listeners) l.onModules(new ArrayList<>(), "Pon el contacto en ON para leer los módulos."); });
+                else postDtc(null, null, "Pon el contacto en ON (o arranca) para leer la computadora.");
                 continue;
             }
             if (cmd.equals("READ_DTC")) {
@@ -349,6 +374,8 @@ public class ObdService extends Service {
                 postDtc(st, pe, null);
             } else if (cmd.equals("EXPLORE")) {
                 explore();
+            } else if (cmd.equals("MODULES")) {
+                scanModules();
             } else if (cmd.equals("CLEAR_DTC")) {
                 boolean ok = elm.clearDtcs();
                 log.event(ok ? "Códigos BORRADOS por el usuario" : "Borrado de códigos rechazado por la ECU");
@@ -439,6 +466,36 @@ public class ObdService extends Service {
         main.post(() -> { for (Listener l : listeners) l.onInfo("Exploración terminada", msg); });
     }
 
+    // ---------- otros módulos (bolsa de aire, tablero, ABS...) ----------
+    private void scanModules() throws IOException {
+        StringBuilder log = new StringBuilder();
+        String stamp = new java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(new java.util.Date());
+        log.append("Navara OBD · otros módulos ").append(stamp).append('\n');
+        List<ModuleScan.Module> mods;
+        try {
+            mods = ModuleScan.scan(elm, pct -> {
+                status("Buscando módulos: " + pct + "%");
+                main.post(() -> { for (Listener l : listeners) l.onProgress("Buscando módulos… " + pct + "%"); });
+            }, log);
+        } finally {
+            status("En línea · " + d.protocol);
+        }
+        log.append("\nMódulos encontrados: ").append(mods.size()).append('\n');
+        for (ModuleScan.Module m : mods)
+            for (ModuleScan.Dtc t : m.dtcs) {
+                log.append("  ").append(m.name).append(": ").append(t.code).append(" (").append(t.state).append(")\n");
+                this.log.event("Código en " + m.name + ": " + t.code + " (" + t.state + ")");
+            }
+        File f = new File(LogWriter.dir(this), "navara_" + stamp + "_modulos.txt");
+        try (BufferedWriter w = new BufferedWriter(new FileWriter(f))) { w.write(log.toString()); }
+        LogWriter.exportPublic(this, f);
+        DriveUploader.enqueue(this, f);
+        DriveUploader.uploadPending(this);
+        final String msg = mods.isEmpty() ? "Ningún otro módulo contestó. Puede que esta camioneta no los deje leer con este adaptador."
+                : null;
+        main.post(() -> { for (Listener l : listeners) l.onModules(mods, msg); });
+    }
+
     // ---------- GPS ----------
     private void startGps() {
         try {
@@ -487,9 +544,11 @@ public class ObdService extends Service {
         }
         d.tripStart = 0;
         if (log.isOpen()) {
+            prefs.setFillProgress(d.fillRawGal, d.fillKm);
+            prefs.setSpeedFactor(d.speedFactor);
             double odo = prefs.lim("odo");
-            if (odo > 0 && d.tripKm > 0.05) {
-                odo += d.tripKm;
+            if (odo > 0 && d.tripKmObd > 0.05) {
+                odo += d.tripKmObd;                       // el odómetro del tablero cuenta como la computadora
                 prefs.setLim("odo", String.format(java.util.Locale.US, "%.1f", odo));
                 log.event(String.format(java.util.Locale.US, "Odómetro estimado: %,.0f km", odo));
             }

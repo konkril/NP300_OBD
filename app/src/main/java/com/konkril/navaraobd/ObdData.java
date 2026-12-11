@@ -35,10 +35,19 @@ public class ObdData {
     public static final double GAL = 3.78541;
 
     public volatile double tripMaxSpeed, tripMaxCool;
+    public volatile double tripKmObd;                 // km según la computadora (lo que cuenta el odómetro del tablero)
+    public volatile double speedFactor = 1.10;        // velocidad real (GPS) / velocidad de la computadora
+    public volatile double fillRawGal, fillKm;        // desde el último llenado del tanque
+
+    /** Velocidad real corregida con el GPS (las gomas 265/70R17 hacen que la computadora marque menos). */
+    public Double speedReal() {
+        Double s = v.get("speed");
+        return s == null ? null : s * speedFactor;
+    }
     public volatile long tripIdleMs, tripRunMs;
 
     public void resetTrip() {
-        tripKm = 0; tripL = 0; fuelLh = 0; tripStart = System.currentTimeMillis();
+        tripKm = 0; tripKmObd = 0; tripL = 0; fuelLh = 0; tripStart = System.currentTimeMillis();
         tripMaxSpeed = 0; tripMaxCool = 0; tripIdleMs = 0; tripRunMs = 0;
     }
 

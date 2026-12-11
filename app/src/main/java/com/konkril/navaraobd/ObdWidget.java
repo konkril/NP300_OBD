@@ -35,7 +35,7 @@ public class ObdWidget extends AppWidgetProvider {
         rv.setTextColor(R.id.w_status, d.ecuUp ? Color.rgb(46, 204, 113) : Color.rgb(176, 184, 192));
 
         rv.setTextViewText(R.id.w_rpm, val(d.get("rpm"), 0) + "\nRPM");
-        rv.setTextViewText(R.id.w_speed, val(d.get("speed"), 0) + "\nkm/h");
+        rv.setTextViewText(R.id.w_speed, val(d.speedReal(), 0) + "\nkm/h");
         rv.setTextViewText(R.id.w_temp, val(d.get("coolant"), 0) + "\n°C motor");
         rv.setTextViewText(R.id.w_volt, val(d.volts(), 1) + "\nvoltios");
         rv.setTextViewText(R.id.w_boost, val(d.boostBar(), 2) + "\nturbo bar");
