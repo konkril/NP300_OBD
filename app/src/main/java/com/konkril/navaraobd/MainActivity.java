@@ -290,6 +290,7 @@ public class MainActivity extends Activity implements ObdService.Listener {
         s.append(line("Escáner elegido", prefs.deviceName().isEmpty() ? "ninguno" : prefs.deviceName() + " " + prefs.deviceAddr(), ""));
         s.append(line("Subida al Drive", DriveUploader.configured(this)
                 ? (DriveUploader.pending(this) == 0 ? "al día" : DriveUploader.pending(this) + " archivo(s) en cola") : "sin configurar", ""));
+        s.append(line("Modo estudio", prefs.study() ? "activo · " + prefs.studyIds().size() + " datos de Nissan" : "apagado", ""));
         s.append(line("Ciclo de lectura", d.cycleMs > 0 ? String.valueOf(d.cycleMs) : "--", "ms"));
         return s.toString();
     }
@@ -436,7 +437,9 @@ public class MainActivity extends Activity implements ObdService.Listener {
         CheckBox cbAuto = check("Conectar solo al encender la radio / abrir el widget", prefs.autoStart());
         CheckBox cbSound = check("Pitido en las alertas", prefs.sound());
         CheckBox cbLog = check("Guardar registro de cada viaje (para el Drive)", prefs.logging());
-        box.addView(cbAuto); box.addView(cbSound); box.addView(cbLog);
+        CheckBox cbStudy = check("Modo estudio: leer y guardar los " + prefs.studyIds().size()
+                + " datos de Nissan (para descifrarlos)", prefs.study());
+        box.addView(cbAuto); box.addView(cbSound); box.addView(cbLog); box.addView(cbStudy);
         ScrollView sv = new ScrollView(this);
         sv.addView(box);
 
@@ -451,6 +454,7 @@ public class MainActivity extends Activity implements ObdService.Listener {
                     prefs.setBool("auto_start", cbAuto.isChecked());
                     prefs.setBool("sound", cbSound.isChecked());
                     prefs.setBool("logging", cbLog.isChecked());
+                    prefs.setBool("study", cbStudy.isChecked());
                     toast("Guardado");
                 })
                 .setNeutralButton(ObdService.isRunning() ? "Detener servicio" : "Iniciar servicio", (x, y) -> {

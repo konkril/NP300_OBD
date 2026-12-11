@@ -55,7 +55,7 @@ public class ObdService extends Service {
     private final List<Pid> fast = new ArrayList<>(), slow = new ArrayList<>();
     private final int[] misses = new int[0x100];
     private final boolean[] everOk = new boolean[0x100];
-    private int cycle, slowIdx, rpmMiss;
+    private int cycle, slowIdx, rpmMiss, studyIdx;
     private long lastWidget, lastNotif, lastFuelT;
     private LocationManager locMgr;
     private LocationListener locListener;
@@ -189,6 +189,7 @@ public class ObdService extends Service {
         // Lectura inicial completa de los lentos
         for (Pid p : new ArrayList<>(slow)) readPid(p);
         readMil();
+        if (prefs.study() && !prefs.studyIds().isEmpty()) elm.raw("ATSH7E0", 1000);   // directo a la ECU del motor
         DriveUploader.uploadPending(this);      // por si quedó algo sin subir
         if (prefs.logging()) {
             log.open(d);
@@ -204,6 +205,7 @@ public class ObdService extends Service {
         for (Pid p : new ArrayList<>(fast)) readPid(p);
         if (!slow.isEmpty()) readPid(slow.get(slowIdx++ % slow.size()));
         if (cycle % 4 == 0) readVolts();
+        studyStep();
         if (cycle % 30 == 29) readMil();
         cycle++;
 
@@ -234,6 +236,22 @@ public class ObdService extends Service {
             if (sp != null) d.tripKm += sp * dt / 3_600_000.0;
         }
         lastFuelT = now;
+    }
+
+    /** Modo estudio: 3 datos de Nissan por ciclo, en rotación, guardados con el contexto del motor. */
+    private void studyStep() throws IOException {
+        if (!prefs.study() || !log.isOpen()) return;
+        java.util.List<String> ids = prefs.studyIds();
+        if (ids.isEmpty()) return;
+        for (int k = 0; k < 3; k++) {
+            String id = ids.get(studyIdx++ % ids.size());
+            String want = "62" + id;
+            for (String l : elm.raw("22" + id, 600)) {
+                String x = l.replace(" ", "");
+                int i = x.indexOf(want);
+                if (i >= 0) { log.study(id, x.substring(i + 6), d); break; }
+            }
+        }
     }
 
     private void readPid(Pid p) throws IOException {
@@ -315,6 +333,7 @@ public class ObdService extends Service {
         String stamp = new java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(new java.util.Date());
         File f = new File(LogWriter.dir(this), "navara_" + stamp + "_exploracion.txt");
         int found21 = 0, found22 = 0;
+        java.util.List<String> studyIds = new java.util.ArrayList<>();
         try (BufferedWriter w = new BufferedWriter(new FileWriter(f))) {
             w.write("Navara OBD · exploración " + stamp + "\nAdaptador: " + d.elmVersion + " · " + d.protocol + "\n");
             w.write("RPM al explorar: " + d.get("rpm") + " · velocidad: " + d.get("speed") + "\n\n");
@@ -349,13 +368,25 @@ public class ObdService extends Service {
                     String joined = String.join(" ", r).replace(" ", "");
                     if (joined.contains("62" + cmd.substring(2)) || joined.matches(".*[0-9A-F]:.*")) {
                         found22++;
+                        int idx = joined.indexOf("62" + cmd.substring(2));
+                        String data = idx >= 0 ? joined.substring(idx + 6) : "";
+                        boolean bitmap = (id & 0x1F) == 0 && data.length() == 8;   // tablas de "soportados"
+                        if (idx >= 0 && !bitmap && data.length() >= 2 && data.length() <= 8) studyIds.add(cmd.substring(2));
                         w.write("  " + cmd + " → " + String.join(" | ", r) + "\n");
                     }
                 }
             }
             w.write("\nEncontrados: servicio 21 = " + found21 + " · servicio 22 = " + found22 + "\n");
         } finally {
-            try { elm.raw("ATSH7DF", 1000); elm.raw("ATH0", 1000); } catch (IOException ignored) { }
+            try {
+                elm.raw("ATH0", 1000);
+                elm.raw(prefs.study() || !studyIds.isEmpty() ? "ATSH7E0" : "ATSH7DF", 1000);
+            } catch (IOException ignored) { }
+        }
+        if (!studyIds.isEmpty()) {
+            prefs.setStudyIds(studyIds);
+            prefs.setBool("study", true);      // se activa solo; se apaga en AJUSTES
+            studyIdx = 0;
         }
         LogWriter.exportPublic(this, f);
         DriveUploader.enqueue(this, f);

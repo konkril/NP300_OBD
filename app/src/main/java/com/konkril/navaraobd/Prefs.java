@@ -42,6 +42,35 @@ public class Prefs {
         return 0;
     }
 
+    /** IDs del servicio 22 de Nissan que respondieron en la exploración (hex de 4 dígitos). */
+    /** IDs que respondieron en la primera exploración de la NP300 (11/12/2026), por si no se ha explorado en esta versión. */
+    static final String[] KNOWN_IDS = {
+            "1101", "1102", "1104", "1105", "1106", "1108", "110D", "110F", "1113", "1116", "1117", "111B",
+            "111C", "111E", "1126", "1130", "1131", "1132", "1133", "1135", "1136", "1137", "1141", "1142",
+            "1148", "1149", "114A", "114B", "114C", "114D", "114E", "114F", "1150", "1151", "1152", "1153",
+            "1154", "1155", "1156", "1157", "1158", "1159", "115A", "115B", "115C", "115D", "115E", "115F",
+            "1161", "1162", "1163", "1164", "1165", "1166", "1167", "1168", "1169", "116A", "116B", "116C",
+            "116D", "116E", "116F", "1170", "1171", "1172", "1173", "1174", "1175", "1176", "1201", "1205",
+            "1207", "120A", "120B", "120C", "120E", "1212", "1213", "1214", "1215", "1216", "1217", "1218",
+            "1219", "121C", "121D", "121E", "121F", "1221", "1222", "1223", "1224", "1225", "1226", "1227",
+            "1228", "1229", "122A", "122B", "122C", "122D", "122E", "122F", "1230", "1231", "1232", "1233",
+            "1234", "1235", "1236", "1237", "1238", "1239", "1241", "1242", "1243", "1244", "1250", "1251",
+            "1252", "1253", "1254", "1255", "1256", "1257", "1258", "1259", "125A", "125B", "125C", "125D",
+            "125E", "125F", "1261", "1262", "1263", "1264", "1265", "1266", "1267", "1268", "1269", "126A",
+            "126B", "126C", "126D", "126E", "126F", "1270", "1271", "1272", "1273", "1274", "1275", "1276",
+            "1277", "1278", "1279", "127A", "127B", "127C", "127D", "127E", "127F", "1281", "1282", "1283",
+            "1284", "1285", "1286", "1287", "1288", "1289", "128A", "128B", "128C", "128D"
+    };
+
+    public java.util.List<String> studyIds() {
+        java.util.Set<String> def = new java.util.HashSet<>(java.util.Arrays.asList(KNOWN_IDS));
+        java.util.List<String> l = new java.util.ArrayList<>(p.getStringSet("study_ids", def));
+        java.util.Collections.sort(l);
+        return l;
+    }
+    public void setStudyIds(java.util.Collection<String> ids) { p.edit().putStringSet("study_ids", new java.util.HashSet<>(ids)).apply(); }
+    public boolean study() { return p.getBoolean("study", true); }
+
     /** URL del script de Google Drive (vacío = la que viene compilada). */
     public String driveUrl() { return p.getString("drive_url", "").trim(); }
     public void setDriveUrl(String u) { p.edit().putString("drive_url", u == null ? "" : u.trim()).apply(); }

@@ -29,8 +29,8 @@ public class LogWriter {
     private static final String[] EXTRA = {"volt", "boost_bar", "fuel_lh", "trip_km", "trip_l", "trip_gal", "lat", "lon", "gps_kmh", "alt_m"};
 
     private final Context ctx;
-    private BufferedWriter csv, ev;
-    private File csvFile, evFile;
+    private BufferedWriter csv, ev, st;
+    private File csvFile, evFile, stFile;
     private long start, lastRow;
     private final SimpleDateFormat ts = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
     private final SimpleDateFormat hm = new SimpleDateFormat("HH:mm:ss", Locale.US);
@@ -65,6 +65,8 @@ public class LogWriter {
             csv.write(h.toString());
             start = System.currentTimeMillis();
             lastRow = 0;
+            stFile = new File(dir(ctx), "navara_" + stamp + "_estudio.csv");
+            st = null;          // se crea solo si el modo estudio escribe algo
             ev.write("Navara OBD · viaje " + ts.format(new Date()) + "\n");
             ev.write("Vehículo: Nissan NP300 Frontier D23 YD25DDTi 2016\n");
             ev.write("Adaptador: " + d.elmVersion + " · " + d.protocol + "\n");
@@ -121,6 +123,21 @@ public class LogWriter {
         } catch (Exception ignored) { }
     }
 
+    /** Modo estudio: un dato crudo de Nissan con el contexto del motor en ese instante. */
+    public synchronized void study(String id, String hex, ObdData d) {
+        if (csv == null) return;
+        try {
+            if (st == null) {
+                st = new BufferedWriter(new FileWriter(stFile));
+                st.write("fecha_hora,id,hex,rpm,speed,coolant,iat,map,maf,rail,load,throttle,volt\n");
+            }
+            st.write(ts.format(new Date()) + "," + id + "," + hex + "," + fmt(d.get("rpm"), 0) + "," + fmt(d.get("speed"), 0)
+                    + "," + fmt(d.get("coolant"), 0) + "," + fmt(d.get("iat"), 0) + "," + fmt(d.get("map"), 0)
+                    + "," + fmt(d.get("maf"), 1) + "," + fmt(d.get("rail"), 0) + "," + fmt(d.get("load"), 0)
+                    + "," + fmt(d.get("throttle"), 0) + "," + fmt(d.volts(), 2) + "\n");
+        } catch (Exception ignored) { }
+    }
+
     public synchronized void event(String text) {
         if (ev == null) return;
         try { ev.write(hm.format(new Date()) + "  " + text + "\n"); ev.flush(); } catch (Exception ignored) { }
@@ -150,7 +167,10 @@ public class LogWriter {
             ev.write("Filas: " + rows + "\n");
             ev.flush(); ev.close();
         } catch (Exception ignored) { }
-        csv = null; ev = null;
+        File s = null;
+        if (st != null) { try { st.flush(); st.close(); } catch (Exception ignored) { } s = stFile; }
+        csv = null; ev = null; st = null;
+        if (s != null && rows >= 5) { exportPublic(ctx, s); DriveUploader.enqueue(ctx, s); }
         File c = csvFile, e = evFile;
         if (rows < 5) { c.delete(); e.delete(); }   // viajes vacíos no se guardan
         else {
