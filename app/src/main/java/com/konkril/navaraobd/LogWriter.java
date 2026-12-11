@@ -152,8 +152,43 @@ public class LogWriter {
         return out;
     }
 
-    /** Copia un archivo a Descargas/NavaraOBD (MediaStore, sin permisos en Android 10+). Devuelve su Uri. */
+    /** Copia un archivo a Descargas/NavaraOBD. Devuelve un Uri content:// para compartir. */
     public static Uri exportPublic(Context c, File f) {
+        return android.os.Build.VERSION.SDK_INT >= 29 ? exportQ(c, f) : exportLegacy(c, f);
+    }
+
+    /** Android 9 y anteriores: copia directa a Descargas y registro en MediaStore (pide permiso de almacenamiento). */
+    @SuppressWarnings("deprecation")
+    static Uri exportLegacy(Context c, File f) {
+        try {
+            File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "NavaraOBD");
+            dir.mkdirs();
+            File dst = new File(dir, f.getName());
+            try (InputStream in = new FileInputStream(f); OutputStream out = new java.io.FileOutputStream(dst)) {
+                byte[] b = new byte[16384];
+                int n;
+                while ((n = in.read(b)) > 0) out.write(b, 0, n);
+            }
+            ContentResolver cr = c.getContentResolver();
+            Uri files = MediaStore.Files.getContentUri("external");
+            try (android.database.Cursor cur = cr.query(files, new String[]{MediaStore.MediaColumns._ID},
+                    MediaStore.MediaColumns.DATA + "=?", new String[]{dst.getAbsolutePath()}, null)) {
+                if (cur != null && cur.moveToFirst()) return Uri.withAppendedPath(files, String.valueOf(cur.getLong(0)));
+            } catch (Exception ignored) { }
+            ContentValues cv = new ContentValues();
+            cv.put(MediaStore.MediaColumns.DATA, dst.getAbsolutePath());
+            cv.put(MediaStore.MediaColumns.DISPLAY_NAME, f.getName());
+            cv.put(MediaStore.MediaColumns.TITLE, f.getName());
+            cv.put(MediaStore.MediaColumns.MIME_TYPE, f.getName().endsWith(".csv") ? "text/csv" : "text/plain");
+            cv.put(MediaStore.MediaColumns.SIZE, dst.length());
+            return cr.insert(files, cv);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Android 10+: MediaStore Downloads, sin permisos. */
+    static Uri exportQ(Context c, File f) {
         ContentResolver cr = c.getContentResolver();
         String mime = f.getName().endsWith(".csv") ? "text/csv" : "text/plain";
         Uri uri = null;

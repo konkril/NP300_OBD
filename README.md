@@ -1,6 +1,6 @@
 # Navara OBD
 
-App Android liviana (sin librerías externas) para la radio TS20 (Android 10) que lee el
+App Android liviana (sin librerías externas) para la radio TS20 (en realidad Android 9 / SDK 28; la app acepta desde Android 8) que lee el
 **Veepeak OBDCheck BLE** de la Nissan NP300 Frontier D23 YD25DDTi y muestra el motor en vivo.
 
 ## Qué hace
@@ -19,7 +19,7 @@ App Android liviana (sin librerías externas) para la radio TS20 (Android 10) qu
 
 ## Primer uso
 1. Conecta el Veepeak al puerto OBD (debajo del volante) y pon el contacto en ON.
-2. Abre **Navara OBD** y acepta los permisos. Android 10 pide **Ubicación** para buscar equipos BLE, y la ubicación del sistema tiene que estar encendida.
+2. Abre **Navara OBD** y acepta los permisos (también Almacenamiento, para los registros). Android 9 pide **Ubicación** para buscar equipos BLE, y la ubicación del sistema tiene que estar encendida.
 3. Toca **VEEPEAK** y elige el que tiene ★ (no se empareja desde los ajustes de Bluetooth: lo hace la app).
 4. Pon el widget en Car Launcher si lo acepta.
 

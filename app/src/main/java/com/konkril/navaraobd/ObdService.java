@@ -79,7 +79,10 @@ public class ObdService extends Service {
         createChannels();
         Notification n = buildNotif("Iniciando…");
         try {
-            startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
+            if (android.os.Build.VERSION.SDK_INT >= 29)
+                startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
+            else
+                startForeground(1, n);
         } catch (Exception e) {
             try { startForeground(1, n); } catch (Exception ignored) { }
         }

@@ -8,7 +8,7 @@ android {
 
     defaultConfig {
         applicationId 'com.konkril.navaraobd'
-        minSdk 29          // Android 10 (la radio TS20)
+        minSdk 26          // la radio TS20 es Android 9 (SDK 28) aunque diga 10
         targetSdk 34
         versionCode 1
         versionName '1.0'

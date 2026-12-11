@@ -404,7 +404,7 @@ public class MainActivity extends Activity implements ObdService.Listener {
         if (!missingPerms().isEmpty()) { askPermissions(); return; }
         BluetoothAdapter ad = BluetoothAdapter.getDefaultAdapter();
         if (ad == null || !ad.isEnabled()) { toast("Enciende el Bluetooth de la radio"); return; }
-        if (Build.VERSION.SDK_INT < 31) {
+        if (Build.VERSION.SDK_INT >= 28 && Build.VERSION.SDK_INT < 31) {
             LocationManager lm = getSystemService(LocationManager.class);
             if (lm != null && !lm.isLocationEnabled())
                 toast("Activa la Ubicación: Android 10 la exige para buscar equipos BLE");
@@ -457,6 +457,7 @@ public class MainActivity extends Activity implements ObdService.Listener {
             need.add(Manifest.permission.ACCESS_FINE_LOCATION);
         }
         if (Build.VERSION.SDK_INT >= 33) need.add(Manifest.permission.POST_NOTIFICATIONS);
+        if (Build.VERSION.SDK_INT < 29) need.add(Manifest.permission.WRITE_EXTERNAL_STORAGE);
         List<String> miss = new ArrayList<>();
         for (String p : need) if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) miss.add(p);
         return miss;
@@ -472,7 +473,7 @@ public class MainActivity extends Activity implements ObdService.Listener {
         super.onRequestPermissionsResult(code, perms, res);
         if (code != REQ_PERMS) return;
         if (missingPerms().isEmpty()) afterPerms();
-        else toast("Sin permiso de Bluetooth/Ubicación la app no puede ver el Veepeak");
+        else toast("Faltan permisos: Bluetooth/Ubicación para el Veepeak y Almacenamiento para los registros");
     }
 
     private void afterPerms() {
