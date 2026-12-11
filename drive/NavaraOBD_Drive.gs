@@ -1,6 +1,6 @@
 /**
  * Navara OBD → Google Drive
- * Recibe los registros que envía la app y los guarda en la carpeta "NavaraOBD" de tu Drive.
+ * Recibe los registros que envía la app y los guarda en la carpeta "NP300_OBD" de tu Drive.
  *
  * Instalación (una sola vez, desde la PC):
  *  1. Entra a https://script.google.com → Nuevo proyecto. Borra lo que trae y pega este archivo.
@@ -12,7 +12,7 @@
  *     Ese enlace completo va en GitHub → Settings → Secrets and variables → Actions → DRIVE_URL.
  */
 const CLAVE = 'PON_AQUI_TU_CLAVE';   // no la guardes aquí: este repo es público
-const CARPETA = 'NavaraOBD';
+const CARPETA = 'NP300_OBD';
 
 function carpeta_() {
   const it = DriveApp.getFoldersByName(CARPETA);
