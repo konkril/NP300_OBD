@@ -109,17 +109,23 @@ public class MainActivity extends Activity implements ObdService.Listener {
         gVolt = new GaugeView(this, "BATERÍA", "voltios", 10, 16, 1);
         gBoost = new GaugeView(this, "TURBO", "bar", -0.2, 1.6, 2);
         gLoad = new GaugeView(this, "CARGA MOTOR", "%", 0, 100, 0);
-        gFuel = new GaugeView(this, "CONSUMO", "litros/hora", 0, 20, 1);
+        gFuel = new GaugeView(this, "CONSUMO", "galones/hora", 0, 5, 2);
         gIat = new GaugeView(this, "AIRE ADMISIÓN", "°C", 0, 80, 0);
         gaugesPanel.addView(row(gRpm, gSpeed, gCool, gVolt), weight());
         gaugesPanel.addView(row(gBoost, gLoad, gFuel, gIat), weight());
         content.addView(gaugesPanel);
 
         morePanel = new ScrollView(this);
+        LinearLayout moreBox = new LinearLayout(this);
+        moreBox.setOrientation(LinearLayout.VERTICAL);
+        Button bExp = button("EXPLORAR SENSORES (como Car Scanner)", v -> confirmExplore());
+        bExp.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(60)));
+        moreBox.addView(bExp);
         moreText = text("", 20, Color.WHITE);
         moreText.setTypeface(Typeface.MONOSPACE);
         moreText.setPadding(dp(12), dp(8), dp(12), dp(8));
-        morePanel.addView(moreText);
+        moreBox.addView(moreText);
+        morePanel.addView(moreBox);
         morePanel.setVisibility(View.GONE);
         content.addView(morePanel);
 
@@ -221,7 +227,7 @@ public class MainActivity extends Activity implements ObdService.Listener {
         gVolt.set(v, levelFor("volt", "volth"));
         gBoost.set(boost, boost != null && boost > prefs.lim("boost_max") ? GaugeView.WARN : GaugeView.OK);
         gLoad.set(d.get("load"), GaugeView.OK);
-        gFuel.set(d.ecuUp ? d.fuelLh : null, GaugeView.OK);
+        gFuel.set(d.ecuUp ? d.galPerHour() : null, GaugeView.OK);
         tripBar.setText(tripLine());
         gIat.set(iat, iat != null && iat > prefs.lim("iat_max") ? GaugeView.WARN : GaugeView.OK);
 
@@ -233,14 +239,16 @@ public class MainActivity extends Activity implements ObdService.Listener {
         StringBuilder s = new StringBuilder("VIAJE  ");
         s.append(String.format(Locale.US, "%.1f km", d.tripKm));
         if (d.tripStart > 0) s.append("  ·  ").append((System.currentTimeMillis() - d.tripStart) / 60000).append(" min");
-        s.append(String.format(Locale.US, "  ·  %.2f gal", d.tripL / ObdData.GAL));
+        s.append(String.format(Locale.US, "  ·  %.2f gal", d.tripGal()));
         if (d.tripKmPerGal() > 0 && d.tripKm > 0.3)
-            s.append(String.format(Locale.US, "  ·  %.1f km/gal (%.1f L/100)", d.tripKmPerGal(), d.tripL100()));
+            s.append(String.format(Locale.US, "  ·  %.1f km/gal", d.tripKmPerGal()));
         double price = prefs.lim("fuel_price");
-        if (price > 0) s.append(String.format(Locale.US, "  ·  RD$ %.0f", d.tripL / ObdData.GAL * price));
+        if (price > 0) s.append(String.format(Locale.US, "  ·  RD$ %,.0f", d.tripGal() * price));
         Double sp = d.get("speed");
         if (sp != null && sp > 5 && d.fuelLh > 0)
             s.append(String.format(Locale.US, "  ·  ahora %.0f km/gal", sp / (d.fuelLh / ObdData.GAL)));
+        double odo = prefs.lim("odo");
+        if (odo > 0) s.append(String.format(Locale.US, "  ·  ODO %,.0f", odo + d.tripKm));
         return s.toString();
     }
 
@@ -262,7 +270,9 @@ public class MainActivity extends Activity implements ObdService.Listener {
         StringBuilder s = new StringBuilder();
         s.append(line("Voltaje batería (adaptador)", LogWriter.fmt(d.get("volt"), 2), "V"));
         s.append(line("Turbo (MAP − atmosférica)", LogWriter.fmt(d.boostBar(), 2), "bar"));
-        s.append(line("Consumo estimado", d.ecuUp ? LogWriter.fmt(d.fuelLh, 2) : "--", "L/h"));
+        s.append(line("Consumo estimado", d.ecuUp ? LogWriter.fmt(d.galPerHour(), 2) : "--", "gal/h"));
+        s.append(line("GPS", d.gpsFresh() ? String.format(Locale.US, "%.5f, %.5f · %s km/h · %.0f m",
+                d.lat, d.lon, LogWriter.fmt(d.gpsKmh, 0), d.alt) : "sin señal", ""));
         for (Pid p : Pid.ALL) {
             String val;
             if (!d.ecuUp) val = "--";
@@ -331,6 +341,27 @@ public class MainActivity extends Activity implements ObdService.Listener {
                     ObdService.request("CLEAR_DTC");
                 })
                 .setNegativeButton("Cancelar", null).show();
+    }
+
+    // ======================= explorador =======================
+    private void confirmExplore() {
+        if (!d.ecuUp) { toast("Arranca el motor (o contacto en ON) y espera a que diga En línea"); return; }
+        new AlertDialog.Builder(this).setTitle("Explorar sensores")
+                .setMessage("Le pregunta a la computadora del motor todos los datos que se pueden leer, "
+                        + "incluidos los propios de Nissan. Solo lee: no cambia nada.\n\n"
+                        + "Tarda 2 a 4 minutos. Hazlo DETENIDO, con el motor encendido. "
+                        + "Mientras tanto los indicadores se congelan.\n\n"
+                        + "El resultado se guarda y se sube al Drive para convertirlo en indicadores nuevos.")
+                .setPositiveButton("Explorar", (x, y) -> {
+                    toast("Explorando… mira el avance arriba");
+                    ObdService.request("EXPLORE");
+                })
+                .setNegativeButton("Cancelar", null).show();
+    }
+
+    @Override public void onInfo(String title, String msg) {
+        if (isFinishing()) return;
+        new AlertDialog.Builder(this).setTitle(title).setMessage(msg).setPositiveButton("OK", null).show();
     }
 
     // ======================= registros =======================
@@ -491,9 +522,8 @@ public class MainActivity extends Activity implements ObdService.Listener {
         if (Build.VERSION.SDK_INT >= 31) {
             need.add(Manifest.permission.BLUETOOTH_SCAN);
             need.add(Manifest.permission.BLUETOOTH_CONNECT);
-        } else {
-            need.add(Manifest.permission.ACCESS_FINE_LOCATION);
         }
+        need.add(Manifest.permission.ACCESS_FINE_LOCATION);      // BLE en Android 9 y GPS del registro
         if (Build.VERSION.SDK_INT >= 33) need.add(Manifest.permission.POST_NOTIFICATIONS);
         if (Build.VERSION.SDK_INT < 29) need.add(Manifest.permission.WRITE_EXTERNAL_STORAGE);
         List<String> miss = new ArrayList<>();

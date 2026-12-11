@@ -22,6 +22,12 @@ public class ObdData {
     public volatile List<String> lastDtcs = new ArrayList<>();
     public volatile long cycleMs;
 
+    // ---- GPS ----
+    public volatile double lat, lon, alt;
+    public volatile Double gpsKmh;
+    public volatile long gpsTime;
+    public boolean gpsFresh() { return System.currentTimeMillis() - gpsTime < 5000; }
+
     // ---- consumo y viaje ----
     public volatile double fuelLh;       // litros/hora estimados ahora
     public volatile double tripKm, tripL;
@@ -42,6 +48,8 @@ public class ObdData {
 
     public double tripKmPerGal() { return tripL > 0.05 ? tripKm / (tripL / GAL) : 0; }
     public double tripL100()     { return tripKm > 0.3 ? tripL * 100 / tripKm : 0; }
+    public double tripGal()      { return tripL / GAL; }
+    public double galPerHour()   { return fuelLh / GAL; }
 
     public Double get(String k) { return v.get(k); }
 

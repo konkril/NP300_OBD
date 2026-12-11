@@ -31,7 +31,8 @@ public class Prefs {
         {"oil_max",    "Aceite máximo (°C)",                     "125"},
         {"speed_max",  "Velocidad máxima (km/h, 0 = sin aviso)", "0"},
         {"fuel_cal",   "Consumo: factor de calibración (1.0 = de fábrica)", "1.0"},
-        {"fuel_price", "Precio del gasoil (RD$ por galón, 0 = no mostrar)", "0"},
+        {"fuel_price", "Precio del gasoil (RD$ por galón, 0 = no mostrar)", "322"},
+        {"odo",        "Odómetro actual (km) · la app le suma cada viaje · 0 = no usar", "0"},
     };
 
     public double lim(String key) {

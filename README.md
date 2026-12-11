@@ -29,11 +29,19 @@ mediante el script `drive/NavaraOBD_Drive.gs` (las instrucciones están dentro d
 quedan en cola y se suben en el próximo viaje. El enlace del script se guarda como secreto `DRIVE_URL` del repo
 o en **AJUSTES**.
 
-## Consumo de combustible
-La ECU de la YD25 no entrega consumo, así que se **estima** con carga y RPM. Se muestra en litros/hora y en la
-barra de viaje (km, galones, km/gal, L/100 km y RD$ si pones el precio). Para afinarlo: llena el tanque, anota
-los galones al volver a llenar y compáralos con los de la app; ajusta **Consumo: factor de calibración**
-(galones reales ÷ galones de la app).
+## Consumo de combustible (galones, km, RD$)
+La ECU de la YD25 no entrega consumo, así que se **estima** con carga y RPM. Indicador en galones/hora y barra de
+viaje con km, galones, km/gal, RD$ (precio por defecto RD$ 322/gal, editable) y el odómetro si lo configuras.
+Para afinarlo: compara los galones reales entre dos llenados con los de la app y ajusta el factor de calibración.
+
+## Explorar sensores (como Car Scanner)
+En **MÁS DATOS → EXPLORAR SENSORES**, con el motor encendido y detenido. Pregunta qué módulos responden, el modo 09
+(VIN, calibración) y los identificadores propios de Nissan (servicios 21 y 22). Solo lee. El resultado se sube al
+Drive para convertir lo encontrado en indicadores nuevos.
+
+## GPS
+Cada fila del registro incluye latitud, longitud, velocidad GPS y altura, para comparar con el velocímetro y ver
+dónde pasó cada alerta.
 
 ## Notas
 - Tus umbrales iniciales: refrigerante 103 °C (aviso) / 108 °C (peligro), alternador < 13.2 V, turbo > 1.40 bar. Se ajustan después de ver los registros reales.

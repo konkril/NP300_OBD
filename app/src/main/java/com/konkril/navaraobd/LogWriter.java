@@ -26,7 +26,7 @@ import java.util.Locale;
  */
 public class LogWriter {
     public static final String PUBLIC_DIR = Environment.DIRECTORY_DOWNLOADS + "/NavaraOBD";
-    private static final String[] EXTRA = {"volt", "boost_bar", "fuel_lh", "trip_km", "trip_l"};
+    private static final String[] EXTRA = {"volt", "boost_bar", "fuel_lh", "trip_km", "trip_l", "trip_gal", "lat", "lon", "gps_kmh", "alt_m"};
 
     private final Context ctx;
     private BufferedWriter csv, ev;
@@ -92,6 +92,12 @@ public class LogWriter {
             r.append(',').append(fmt(d.fuelLh, 2));
             r.append(',').append(fmt(d.tripKm, 3));
             r.append(',').append(fmt(d.tripL, 3));
+            r.append(',').append(fmt(d.tripGal(), 4));
+            boolean g = d.gpsFresh();
+            r.append(',').append(g ? fmt(d.lat, 6) : "");
+            r.append(',').append(g ? fmt(d.lon, 6) : "");
+            r.append(',').append(g ? fmt(d.gpsKmh, 1) : "");
+            r.append(',').append(g ? fmt(d.alt, 0) : "");
             r.append(',').append(d.mil == null ? "" : (d.mil ? "1" : "0"));
             r.append(',').append(d.dtcCount < 0 ? "" : String.valueOf(d.dtcCount));
             r.append(',').append(d.cycleMs);
@@ -136,8 +142,8 @@ public class LogWriter {
                     minVoltRun < 99 ? String.format(Locale.US, "%.2f V", minVoltRun) : "--"));
             ObdData od = ObdData.I;
             if (od.tripL > 0.01) {
-                ev.write(String.format(Locale.US, "Consumo estimado: %.2f L (%.3f gal) · %.1f km/gal · %.1f L/100 km%n",
-                        od.tripL, od.tripL / ObdData.GAL, od.tripKmPerGal(), od.tripL100()));
+                ev.write(String.format(Locale.US, "Consumo estimado: %.2f galones · %.1f km/gal%n",
+                        od.tripGal(), od.tripKmPerGal()));
                 double price = new Prefs(ctx).lim("fuel_price");
                 if (price > 0) ev.write(String.format(Locale.US, "Costo aprox.: RD$ %.0f%n", od.tripL / ObdData.GAL * price));
             }

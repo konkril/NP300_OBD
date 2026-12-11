@@ -10,10 +10,18 @@ import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.media.AudioManager;
 import android.media.ToneGenerator;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 
+import android.location.Location;
+import android.location.LocationListener;
+import android.location.LocationManager;
+
+import java.io.BufferedWriter;
+import java.io.File;
+import java.io.FileWriter;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
@@ -25,6 +33,7 @@ public class ObdService extends Service {
     public interface Listener {
         void onUpdate();
         void onDtc(List<String> stored, List<String> pending, String msg);
+        default void onInfo(String title, String msg) { }
     }
 
     public static final CopyOnWriteArrayList<Listener> listeners = new CopyOnWriteArrayList<>();
@@ -48,6 +57,8 @@ public class ObdService extends Service {
     private final boolean[] everOk = new boolean[0x100];
     private int cycle, slowIdx, rpmMiss;
     private long lastWidget, lastNotif, lastFuelT;
+    private LocationManager locMgr;
+    private LocationListener locListener;
 
     // ---------- API estática para la pantalla ----------
     public static void start(Context c) {
@@ -86,6 +97,7 @@ public class ObdService extends Service {
         } catch (Exception e) {
             try { startForeground(1, n); } catch (Exception ignored) { }
         }
+        startGps();
         alive = true;
         worker = new Thread(this::loop, "obd-worker");
         worker.start();
@@ -103,6 +115,7 @@ public class ObdService extends Service {
     }
 
     @Override public void onDestroy() {
+        stopGps();
         alive = false;
         if (worker != null) worker.interrupt();
         instance = null;
@@ -276,6 +289,8 @@ public class ObdService extends Service {
                 for (String c : st) log.event("  DTC guardado " + c + " · " + DtcDb.describe(c));
                 for (String c : pe) log.event("  DTC pendiente " + c + " · " + DtcDb.describe(c));
                 postDtc(st, pe, null);
+            } else if (cmd.equals("EXPLORE")) {
+                explore();
             } else if (cmd.equals("CLEAR_DTC")) {
                 boolean ok = elm.clearDtcs();
                 log.event(ok ? "Códigos BORRADOS por el usuario" : "Borrado de códigos rechazado por la ECU");
@@ -288,6 +303,96 @@ public class ObdService extends Service {
                                    : "La ECU no aceptó el borrado (prueba con motor apagado y contacto en ON).");
             }
         }
+    }
+
+    // ---------- explorador de sensores (estilo Car Scanner) ----------
+    /**
+     * Pregunta a la ECU todo lo que se puede leer sin riesgo (solo servicios de lectura):
+     * quién responde en el bus, datos del modo 09 (VIN, calibración), y los identificadores
+     * propios de Nissan en los servicios 21 y 22. Lo guarda en un archivo para analizarlo.
+     */
+    private void explore() throws IOException {
+        String stamp = new java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(new java.util.Date());
+        File f = new File(LogWriter.dir(this), "navara_" + stamp + "_exploracion.txt");
+        int found21 = 0, found22 = 0;
+        try (BufferedWriter w = new BufferedWriter(new FileWriter(f))) {
+            w.write("Navara OBD · exploración " + stamp + "\nAdaptador: " + d.elmVersion + " · " + d.protocol + "\n");
+            w.write("RPM al explorar: " + d.get("rpm") + " · velocidad: " + d.get("speed") + "\n\n");
+            status("Explorando: módulos que responden…");
+            elm.raw("ATH1", 1000);
+            w.write("== Módulos que responden a 0100 (encabezado + datos) ==\n");
+            for (String l : elm.raw("0100", 3000)) w.write("  " + l + "\n");
+            w.write("== 0900 / 0902 VIN / 0904 calibración / 0906 CVN / 090A nombre ECU ==\n");
+            for (String c : new String[]{"0900", "0902", "0904", "0906", "090A"})
+                for (String l : elm.raw(c, 3000)) w.write("  " + c + " → " + l + "\n");
+            elm.raw("ATH0", 1000);
+            elm.raw("ATSH7E0", 1000);          // hablar directo con la ECU del motor
+            w.write("\n== Servicio 21 (Nissan, identificadores locales 00-FF) ==\n");
+            for (int i = 0; i <= 0xFF && alive; i++) {
+                if (i % 16 == 0) status("Explorando servicio 21: " + (i * 100 / 256) + "%");
+                String cmd = String.format(java.util.Locale.US, "21%02X", i);
+                List<String> r = elm.raw(cmd, 800);
+                String joined = String.join(" ", r).replace(" ", "");
+                if (joined.contains("61" + cmd.substring(2)) || joined.matches(".*[0-9A-F]:.*")) {
+                    found21++;
+                    w.write("  " + cmd + " → " + String.join(" | ", r) + "\n");
+                }
+            }
+            w.write("\n== Servicio 22 (identificadores 1100-12FF y F180-F1A0) ==\n");
+            int[][] ranges = {{0x1100, 0x12FF}, {0xF180, 0xF1A0}};
+            int total = 0x200 + 0x21, n = 0;
+            for (int[] rg : ranges) {
+                for (int id = rg[0]; id <= rg[1] && alive; id++, n++) {
+                    if (n % 32 == 0) status("Explorando servicio 22: " + (n * 100 / total) + "%");
+                    String cmd = String.format(java.util.Locale.US, "22%04X", id);
+                    List<String> r = elm.raw(cmd, 800);
+                    String joined = String.join(" ", r).replace(" ", "");
+                    if (joined.contains("62" + cmd.substring(2)) || joined.matches(".*[0-9A-F]:.*")) {
+                        found22++;
+                        w.write("  " + cmd + " → " + String.join(" | ", r) + "\n");
+                    }
+                }
+            }
+            w.write("\nEncontrados: servicio 21 = " + found21 + " · servicio 22 = " + found22 + "\n");
+        } finally {
+            try { elm.raw("ATSH7DF", 1000); elm.raw("ATH0", 1000); } catch (IOException ignored) { }
+        }
+        LogWriter.exportPublic(this, f);
+        DriveUploader.enqueue(this, f);
+        DriveUploader.uploadPending(this);
+        log.event("Exploración de sensores: " + found21 + " (serv. 21) + " + found22 + " (serv. 22) → " + f.getName());
+        status("En línea · " + d.protocol);
+        final String msg = "Respuestas propias de Nissan encontradas:\n  servicio 21: " + found21 + "\n  servicio 22: " + found22
+                + "\n\nArchivo: " + f.getName() + "\nSe sube al Drive (y queda en Descargas/NavaraOBD) para analizarlo y "
+                + "convertir esos datos en indicadores.";
+        main.post(() -> { for (Listener l : listeners) l.onInfo("Exploración terminada", msg); });
+    }
+
+    // ---------- GPS ----------
+    private void startGps() {
+        try {
+            locMgr = getSystemService(LocationManager.class);
+            // Clase anónima (no lambda): en Android 9 LocationListener tiene 4 métodos obligatorios
+            locListener = new LocationListener() {
+                @Override public void onLocationChanged(Location l) {
+                    d.lat = l.getLatitude();
+                    d.lon = l.getLongitude();
+                    d.alt = l.getAltitude();
+                    d.gpsKmh = l.hasSpeed() ? l.getSpeed() * 3.6 : null;
+                    d.gpsTime = System.currentTimeMillis();
+                }
+                @Override public void onStatusChanged(String p, int s, Bundle b) { }
+                @Override public void onProviderEnabled(String p) { }
+                @Override public void onProviderDisabled(String p) { }
+            };
+            locMgr.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000, 0, locListener, Looper.getMainLooper());
+        } catch (Exception e) {
+            locListener = null;      // sin permiso o sin GPS: se sigue sin él
+        }
+    }
+
+    private void stopGps() {
+        try { if (locMgr != null && locListener != null) locMgr.removeUpdates(locListener); } catch (Exception ignored) { }
     }
 
     private void goOffline(String why) {
@@ -304,6 +409,12 @@ public class ObdService extends Service {
 
     private void closeTrip() {
         if (log.isOpen()) {
+            double odo = prefs.lim("odo");
+            if (odo > 0 && d.tripKm > 0.05) {
+                odo += d.tripKm;
+                prefs.setLim("odo", String.format(java.util.Locale.US, "%.1f", odo));
+                log.event(String.format(java.util.Locale.US, "Odómetro estimado: %,.0f km", odo));
+            }
             log.event("Fin del registro");
             log.close();
             DriveUploader.uploadPending(this);

@@ -69,6 +69,11 @@ public class Elm327 {
         return null;
     }
 
+    /** Respuesta cruda en líneas (para el explorador). */
+    public List<String> raw(String cmd, long timeoutMs) throws IOException {
+        return lines(link.send(cmd, timeoutMs));
+    }
+
     public double batteryVolts() throws IOException {
         String r = clean(link.send("ATRV", 1500)).trim().replace("V", "").replace("v", "");
         try { return Double.parseDouble(r.split("\\s+")[0]); } catch (Exception e) { return Double.NaN; }
