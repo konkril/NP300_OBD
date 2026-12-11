@@ -1,0 +1,54 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.konkril.navaraobd'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.konkril.navaraobd'
+        minSdk 29          // Android 10 (la radio TS20)
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+    }
+
+    // Llave fija: así cada APK nuevo se instala encima del anterior sin desinstalar.
+    signingConfigs {
+        navara {
+            storeFile file('navara-debug.jks')
+            storePassword 'navaraobd'
+            keyAlias 'navara'
+            keyPassword 'navaraobd'
+        }
+    }
+
+    buildTypes {
+        debug {
+            signingConfig signingConfigs.navara
+        }
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.navara
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+// Sin dependencias externas: app liviana, solo el framework de Android.
+dependencies {
+}

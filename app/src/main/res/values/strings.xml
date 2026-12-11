@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Navara OBD</string>
+    <string name="widget_desc">Motor en vivo: RPM, temperatura, voltaje, turbo y alertas</string>
+</resources>

@@ -1,0 +1,192 @@
+package com.konkril.navaraobd;
+
+import android.content.ContentResolver;
+import android.content.ContentValues;
+import android.content.Context;
+import android.net.Uri;
+import android.os.Environment;
+import android.provider.MediaStore;
+
+import java.io.BufferedWriter;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileWriter;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * Registra cada viaje en CSV (1 fila por segundo) + un archivo de eventos/resumen.
+ * Se guardan en la carpeta de la app y se copian a Descargas/NavaraOBD para subirlos al Drive.
+ */
+public class LogWriter {
+    public static final String PUBLIC_DIR = Environment.DIRECTORY_DOWNLOADS + "/NavaraOBD";
+    private static final String[] EXTRA = {"volt", "boost_bar"};
+
+    private final Context ctx;
+    private BufferedWriter csv, ev;
+    private File csvFile, evFile;
+    private long start, lastRow;
+    private final SimpleDateFormat ts = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
+    private final SimpleDateFormat hm = new SimpleDateFormat("HH:mm:ss", Locale.US);
+
+    // resumen del viaje
+    private double maxCool = -999, maxRpm, maxSpeed, maxBoost = -9, minVoltRun = 99, maxVolt, maxIat = -999, distKm;
+    private long runningMs;
+    private int rows;
+
+    public LogWriter(Context c) { ctx = c.getApplicationContext(); }
+
+    public static File dir(Context c) {
+        File d = new File(c.getExternalFilesDir(null), "logs");
+        d.mkdirs();
+        return d;
+    }
+
+    public boolean isOpen() { return csv != null; }
+
+    public synchronized void open(ObdData d) {
+        if (csv != null) return;
+        try {
+            String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+            csvFile = new File(dir(ctx), "navara_" + stamp + ".csv");
+            evFile = new File(dir(ctx), "navara_" + stamp + "_eventos.txt");
+            csv = new BufferedWriter(new FileWriter(csvFile));
+            ev = new BufferedWriter(new FileWriter(evFile));
+            StringBuilder h = new StringBuilder("fecha_hora,seg");
+            for (Pid p : Pid.ALL) h.append(',').append(p.key);
+            for (String e : EXTRA) h.append(',').append(e);
+            h.append(",mil,dtc_count,ciclo_ms,alertas\n");
+            csv.write(h.toString());
+            start = System.currentTimeMillis();
+            lastRow = 0;
+            ev.write("Navara OBD · viaje " + ts.format(new Date()) + "\n");
+            ev.write("Vehículo: Nissan NP300 Frontier D23 YD25DDTi 2016\n");
+            ev.write("Adaptador: " + d.elmVersion + " · " + d.protocol + "\n");
+            StringBuilder sp = new StringBuilder("PIDs soportados:");
+            for (Pid p : Pid.ALL) if (d.supported[p.pid]) sp.append(' ').append(p.key);
+            ev.write(sp + "\n\n");
+            ev.flush();
+        } catch (Exception e) {
+            csv = null;
+        }
+    }
+
+    public synchronized void row(ObdData d) {
+        if (csv == null) return;
+        long now = System.currentTimeMillis();
+        if (now - lastRow < 1000) return;
+        long dt = lastRow == 0 ? 1000 : now - lastRow;
+        lastRow = now;
+        try {
+            StringBuilder r = new StringBuilder();
+            r.append(ts.format(new Date(now))).append(',').append((now - start) / 1000);
+            for (Pid p : Pid.ALL) r.append(',').append(fmt(d.get(p.key), p.decimals));
+            r.append(',').append(fmt(d.volts(), 2));
+            r.append(',').append(fmt(d.boostBar(), 2));
+            r.append(',').append(d.mil == null ? "" : (d.mil ? "1" : "0"));
+            r.append(',').append(d.dtcCount < 0 ? "" : String.valueOf(d.dtcCount));
+            r.append(',').append(d.cycleMs);
+            StringBuilder al = new StringBuilder();
+            for (AlertEngine.Alert a : d.alerts) { if (al.length() > 0) al.append(" | "); al.append(a.text.replace(",", ".")); }
+            r.append(',').append(al).append('\n');
+            csv.write(r.toString());
+            if (++rows % 10 == 0) csv.flush();
+
+            Double c = d.get("coolant"), rpm = d.get("rpm"), sp = d.get("speed"), b = d.boostBar(), v = d.volts(), iat = d.get("iat");
+            if (c != null) maxCool = Math.max(maxCool, c);
+            if (rpm != null) maxRpm = Math.max(maxRpm, rpm);
+            if (sp != null) { maxSpeed = Math.max(maxSpeed, sp); distKm += sp * dt / 3_600_000.0; }
+            if (b != null) maxBoost = Math.max(maxBoost, b);
+            if (iat != null) maxIat = Math.max(maxIat, iat);
+            if (v != null && !v.isNaN()) {
+                maxVolt = Math.max(maxVolt, v);
+                if (d.engineRunning()) minVoltRun = Math.min(minVoltRun, v);
+            }
+            if (d.engineRunning()) runningMs += dt;
+        } catch (Exception ignored) { }
+    }
+
+    public synchronized void event(String text) {
+        if (ev == null) return;
+        try { ev.write(hm.format(new Date()) + "  " + text + "\n"); ev.flush(); } catch (Exception ignored) { }
+    }
+
+    /** Cierra el viaje, escribe el resumen y copia los archivos a Descargas/NavaraOBD. */
+    public synchronized void close() {
+        if (csv == null) return;
+        try {
+            csv.flush(); csv.close();
+            ev.write("\n--- RESUMEN ---\n");
+            ev.write(String.format(Locale.US, "Duración registro: %d min · motor encendido: %d min%n",
+                    (System.currentTimeMillis() - start) / 60000, runningMs / 60000));
+            ev.write(String.format(Locale.US, "Distancia aprox.: %.1f km · Vel. máx: %.0f km/h · RPM máx: %.0f%n", distKm, maxSpeed, maxRpm));
+            if (maxCool > -999) ev.write(String.format(Locale.US, "Refrigerante máx: %.0f °C%n", maxCool));
+            if (maxIat > -999) ev.write(String.format(Locale.US, "Aire admisión máx: %.0f °C%n", maxIat));
+            if (maxBoost > -9) ev.write(String.format(Locale.US, "Turbo máx: %.2f bar%n", maxBoost));
+            if (maxVolt > 0) ev.write(String.format(Locale.US, "Voltaje máx: %.2f V · mín con motor: %s%n", maxVolt,
+                    minVoltRun < 99 ? String.format(Locale.US, "%.2f V", minVoltRun) : "--"));
+            ev.write("Filas: " + rows + "\n");
+            ev.flush(); ev.close();
+        } catch (Exception ignored) { }
+        csv = null; ev = null;
+        File c = csvFile, e = evFile;
+        if (rows < 5) { c.delete(); e.delete(); }   // viajes vacíos no se guardan
+        else { exportPublic(ctx, c); exportPublic(ctx, e); }
+        rows = 0; runningMs = 0; distKm = 0; maxCool = -999; maxRpm = 0; maxSpeed = 0; maxBoost = -9; minVoltRun = 99; maxVolt = 0; maxIat = -999;
+    }
+
+    public synchronized File currentCsv() { return csv != null ? csvFile : null; }
+
+    public static List<File> list(Context c) {
+        File[] fs = dir(c).listFiles();
+        List<File> out = new ArrayList<>();
+        if (fs == null) return out;
+        Arrays.sort(fs, (a, b) -> b.getName().compareTo(a.getName()));
+        out.addAll(Arrays.asList(fs));
+        return out;
+    }
+
+    /** Copia un archivo a Descargas/NavaraOBD (MediaStore, sin permisos en Android 10+). Devuelve su Uri. */
+    public static Uri exportPublic(Context c, File f) {
+        ContentResolver cr = c.getContentResolver();
+        String mime = f.getName().endsWith(".csv") ? "text/csv" : "text/plain";
+        Uri uri = null;
+        // ¿ya existe? se sobrescribe
+        try (android.database.Cursor cur = cr.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                new String[]{MediaStore.MediaColumns._ID},
+                MediaStore.MediaColumns.DISPLAY_NAME + "=? AND " + MediaStore.MediaColumns.RELATIVE_PATH + " LIKE ?",
+                new String[]{f.getName(), PUBLIC_DIR + "%"}, null)) {
+            if (cur != null && cur.moveToFirst())
+                uri = Uri.withAppendedPath(MediaStore.Downloads.EXTERNAL_CONTENT_URI, String.valueOf(cur.getLong(0)));
+        } catch (Exception ignored) { }
+        try {
+            if (uri == null) {
+                ContentValues cv = new ContentValues();
+                cv.put(MediaStore.MediaColumns.DISPLAY_NAME, f.getName());
+                cv.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+                cv.put(MediaStore.MediaColumns.RELATIVE_PATH, PUBLIC_DIR);
+                uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+            }
+            if (uri == null) return null;
+            try (InputStream in = new FileInputStream(f); OutputStream out = cr.openOutputStream(uri, "wt")) {
+                byte[] b = new byte[16384];
+                int n;
+                while ((n = in.read(b)) > 0) out.write(b, 0, n);
+            }
+            return uri;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    static String fmt(Double v, int dec) {
+        if (v == null || v.isNaN()) return "";
+        return String.format(Locale.US, "%." + dec + "f", v);
+    }
+}

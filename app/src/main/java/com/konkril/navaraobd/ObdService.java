@@ -1,0 +1,394 @@
+package com.konkril.navaraobd;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.media.AudioManager;
+import android.media.ToneGenerator;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.LinkedBlockingQueue;
+
+/** Servicio en primer plano: mantiene la conexión con el Veepeak, lee la ECU, alerta y registra. */
+public class ObdService extends Service {
+    public interface Listener {
+        void onUpdate();
+        void onDtc(List<String> stored, List<String> pending, String msg);
+    }
+
+    public static final CopyOnWriteArrayList<Listener> listeners = new CopyOnWriteArrayList<>();
+    private static final LinkedBlockingQueue<String> commands = new LinkedBlockingQueue<>();
+    private static volatile ObdService instance;
+
+    static final String CH_SVC = "servicio", CH_ALERT = "alertas", ACTION_STOP = "com.konkril.navaraobd.STOP";
+
+    private final ObdData d = ObdData.I;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private Prefs prefs;
+    private BleLink link;
+    private Elm327 elm;
+    private LogWriter log;
+    private final AlertEngine alertEngine = new AlertEngine();
+    private Thread worker;
+    private volatile boolean alive, forceReconnect;
+
+    private final List<Pid> fast = new ArrayList<>(), slow = new ArrayList<>();
+    private final int[] misses = new int[0x100];
+    private final boolean[] everOk = new boolean[0x100];
+    private int cycle, slowIdx, rpmMiss;
+    private long lastWidget, lastNotif;
+
+    // ---------- API estática para la pantalla ----------
+    public static void start(Context c) {
+        try { c.startForegroundService(new Intent(c, ObdService.class)); } catch (Exception ignored) { }
+    }
+
+    public static void stop(Context c) {
+        c.startService(new Intent(c, ObdService.class).setAction(ACTION_STOP));
+    }
+
+    public static void reconnect(Context c) {
+        ObdService s = instance;
+        if (s != null) s.forceReconnect = true; else start(c);
+    }
+
+    public static boolean isRunning() { return instance != null; }
+
+    /** "READ_DTC" o "CLEAR_DTC" */
+    public static void request(String cmd) { commands.offer(cmd); }
+
+    // ---------- ciclo de vida ----------
+    @Override public void onCreate() {
+        super.onCreate();
+        instance = this;
+        prefs = new Prefs(this);
+        link = new BleLink(this);
+        elm = new Elm327(link);
+        log = new LogWriter(this);
+        createChannels();
+        Notification n = buildNotif("Iniciando…");
+        try {
+            startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
+        } catch (Exception e) {
+            try { startForeground(1, n); } catch (Exception ignored) { }
+        }
+        alive = true;
+        worker = new Thread(this::loop, "obd-worker");
+        worker.start();
+    }
+
+    @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+            alive = false;
+            if (worker != null) worker.interrupt();
+            stopForeground(STOP_FOREGROUND_REMOVE);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        return START_STICKY;
+    }
+
+    @Override public void onDestroy() {
+        alive = false;
+        if (worker != null) worker.interrupt();
+        instance = null;
+        d.linkUp = false; d.ecuUp = false;
+        d.status = "Servicio detenido";
+        publish(true);
+        super.onDestroy();
+    }
+
+    @Override public IBinder onBind(Intent intent) { return null; }
+
+    // ---------- bucle principal ----------
+    private void loop() {
+        while (alive) {
+            String addr = prefs.deviceAddr();
+            if (addr.isEmpty()) {
+                status("Toca VEEPEAK para elegir tu escáner");
+                BleLink.sleep(2000);
+                continue;
+            }
+            try {
+                if (!link.isConnected() || forceReconnect) {
+                    forceReconnect = false;
+                    goOffline(null);
+                    link.close();
+                    String name = prefs.deviceName().isEmpty() ? addr : prefs.deviceName();
+                    status("Conectando a " + name + "…");
+                    link.connect(addr);
+                    d.linkUp = true;
+                    status("Iniciando ELM327…");
+                    elm.init();
+                    d.elmVersion = elm.version;
+                }
+                if (!d.ecuUp) {
+                    readVolts();
+                    handleCommands();
+                    status("Veepeak conectado · esperando contacto en ON");
+                    if (elm.probeEcu()) onEcuUp();
+                    else { evaluate(); publish(false); sleepI(3000); }
+                    continue;
+                }
+                pollCycle();
+            } catch (IOException e) {
+                link.close();
+                goOffline("Sin conexión");
+                status("Sin conexión: " + e.getMessage() + " · reintentando");
+                sleepI(6000);
+            } catch (Exception e) {
+                status("Error: " + e);
+                sleepI(3000);
+            }
+        }
+        link.close();
+        closeTrip();
+    }
+
+    private void onEcuUp() throws IOException {
+        boolean[] s = elm.supported();
+        System.arraycopy(s, 0, d.supported, 0, s.length);
+        d.protocol = elm.protocol;
+        d.ecuUp = true;
+        rpmMiss = 0; cycle = 0; slowIdx = 0;
+        fast.clear(); slow.clear();
+        for (int i = 0; i < misses.length; i++) { misses[i] = 0; everOk[i] = false; }
+        for (Pid p : Pid.ALL) {
+            if (!d.supported[p.pid]) continue;
+            if (p.fast) fast.add(p); else slow.add(p);
+        }
+        // Lectura inicial completa de los lentos
+        for (Pid p : new ArrayList<>(slow)) readPid(p);
+        readMil();
+        if (prefs.logging()) {
+            log.open(d);
+            log.event("ECU en línea · " + d.protocol + " · " + fast.size() + " rápidos / " + slow.size() + " lentos");
+        }
+        if (Boolean.TRUE.equals(d.mil)) autoReadDtcs("Check engine encendido al arrancar");
+        status("En línea · " + d.protocol);
+    }
+
+    private void pollCycle() throws IOException {
+        long t0 = System.currentTimeMillis();
+        handleCommands();
+        for (Pid p : new ArrayList<>(fast)) readPid(p);
+        if (!slow.isEmpty()) readPid(slow.get(slowIdx++ % slow.size()));
+        if (cycle % 4 == 0) readVolts();
+        if (cycle % 30 == 29) readMil();
+        cycle++;
+
+        if (d.supported[0x0C]) {
+            if (d.get("rpm") == null) rpmMiss++; else rpmMiss = 0;
+            if (rpmMiss >= 6) {      // ECU dejó de responder: contacto apagado
+                log.event("ECU sin respuesta (contacto apagado)");
+                goOffline("Contacto apagado");
+                return;
+            }
+        }
+        d.cycleMs = System.currentTimeMillis() - t0;
+        evaluate();
+        log.row(d);
+        publish(false);
+    }
+
+    private void readPid(Pid p) throws IOException {
+        int[] r = elm.query(p.pid);
+        if (r == null || r.length < p.bytes) {
+            misses[p.pid]++;
+            if (misses[p.pid] >= 3) d.v.remove(p.key);
+            if (!everOk[p.pid] && misses[p.pid] >= 5) { fast.remove(p); slow.remove(p); }   // declarado pero no responde
+            return;
+        }
+        misses[p.pid] = 0;
+        everOk[p.pid] = true;
+        try { d.v.put(p.key, p.f.calc(r)); } catch (Exception ignored) { }
+    }
+
+    private void readVolts() throws IOException {
+        double v = elm.batteryVolts();
+        if (!Double.isNaN(v) && v > 3 && v < 30) d.v.put("volt", v);
+    }
+
+    private void readMil() throws IOException {
+        int[] r = elm.query(0x01);
+        if (r == null || r.length < 1) return;
+        boolean mil = (r[0] & 0x80) != 0;
+        int count = r[0] & 0x7F;
+        boolean was = Boolean.TRUE.equals(d.mil);
+        d.mil = mil;
+        d.dtcCount = count;
+        if (mil && !was && cycle > 0) autoReadDtcs("¡Se encendió el check engine!");
+    }
+
+    private void autoReadDtcs(String why) throws IOException {
+        List<String> st = elm.readDtcs("03");
+        List<String> pe = elm.readDtcs("07");
+        d.lastDtcs = st;
+        log.event(why);
+        for (String c : st) log.event("  DTC guardado " + c + " · " + DtcDb.describe(c));
+        for (String c : pe) log.event("  DTC pendiente " + c + " · " + DtcDb.describe(c));
+    }
+
+    private void handleCommands() throws IOException {
+        String cmd;
+        while ((cmd = commands.poll()) != null) {
+            if (!d.ecuUp) {
+                postDtc(null, null, "Pon el contacto en ON (o arranca) para leer la computadora.");
+                continue;
+            }
+            if (cmd.equals("READ_DTC")) {
+                List<String> st = elm.readDtcs("03");
+                List<String> pe = elm.readDtcs("07");
+                d.lastDtcs = st;
+                log.event("Lectura manual de códigos: " + st.size() + " guardados, " + pe.size() + " pendientes");
+                for (String c : st) log.event("  DTC guardado " + c + " · " + DtcDb.describe(c));
+                for (String c : pe) log.event("  DTC pendiente " + c + " · " + DtcDb.describe(c));
+                postDtc(st, pe, null);
+            } else if (cmd.equals("CLEAR_DTC")) {
+                boolean ok = elm.clearDtcs();
+                log.event(ok ? "Códigos BORRADOS por el usuario" : "Borrado de códigos rechazado por la ECU");
+                BleLink.sleep(800);
+                readMil();
+                List<String> st = elm.readDtcs("03");
+                List<String> pe = elm.readDtcs("07");
+                d.lastDtcs = st;
+                postDtc(st, pe, ok ? "Códigos borrados. Si la falla sigue, volverán a aparecer."
+                                   : "La ECU no aceptó el borrado (prueba con motor apagado y contacto en ON).");
+            }
+        }
+    }
+
+    private void goOffline(String why) {
+        if (d.ecuUp && why != null) log.event(why);
+        d.ecuUp = false;
+        Double volt = d.v.get("volt");
+        d.clearLive();
+        if (volt != null && link.isConnected()) d.v.put("volt", volt);
+        d.linkUp = link.isConnected();
+        d.alerts = new ArrayList<>();
+        closeTrip();
+        publish(true);
+    }
+
+    private void closeTrip() {
+        if (log.isOpen()) { log.event("Fin del registro"); log.close(); }
+    }
+
+    // ---------- alertas ----------
+    private void evaluate() {
+        List<AlertEngine.Alert> fresh = new ArrayList<>();
+        d.alerts = alertEngine.evaluate(d, prefs, fresh);
+        for (AlertEngine.Alert a : fresh) {
+            log.event("ALERTA " + (a.level == AlertEngine.CRIT ? "CRÍTICA " : "") + a.text);
+            notifyAlert(a);
+        }
+    }
+
+    private void notifyAlert(AlertEngine.Alert a) {
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        Notification n = new Notification.Builder(this, CH_ALERT)
+                .setSmallIcon(R.drawable.ic_launcher)
+                .setContentTitle(a.level == AlertEngine.CRIT ? "⚠ PELIGRO" : "Aviso del motor")
+                .setContentText(a.text)
+                .setContentIntent(openApp())
+                .setAutoCancel(true)
+                .build();
+        nm.notify(100 + Math.abs(a.key.hashCode() % 100), n);
+        if (prefs.sound()) beep(a.level == AlertEngine.CRIT ? 3 : 1);
+    }
+
+    private void beep(int times) {
+        new Thread(() -> {
+            ToneGenerator tg = null;
+            try {
+                tg = new ToneGenerator(AudioManager.STREAM_MUSIC, 95);
+                for (int i = 0; i < times; i++) {
+                    tg.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 500);
+                    Thread.sleep(700);
+                }
+            } catch (Exception ignored) {
+            } finally { if (tg != null) tg.release(); }
+        }).start();
+    }
+
+    // ---------- publicar a pantalla / widget / notificación ----------
+    private void status(String s) {
+        d.status = s;
+        publish(true);
+    }
+
+    private void publish(boolean force) {
+        main.post(() -> { for (Listener l : listeners) l.onUpdate(); });
+        long now = System.currentTimeMillis();
+        if (force || now - lastWidget > 1000) {
+            lastWidget = now;
+            try { ObdWidget.push(this, d); } catch (Exception ignored) { }
+        }
+        if (force || now - lastNotif > 5000) {
+            lastNotif = now;
+            try { getSystemService(NotificationManager.class).notify(1, buildNotif(shortLine())); } catch (Exception ignored) { }
+        }
+    }
+
+    private void postDtc(List<String> st, List<String> pe, String msg) {
+        main.post(() -> { for (Listener l : listeners) l.onDtc(st, pe, msg); });
+    }
+
+    static String shortLine() {
+        ObdData d = ObdData.I;
+        if (!d.ecuUp) return d.status;
+        StringBuilder s = new StringBuilder();
+        Double rpm = d.get("rpm"), c = d.get("coolant"), v = d.volts();
+        if (rpm != null) s.append(Math.round(rpm)).append(" rpm  ");
+        if (c != null) s.append(Math.round(c)).append("°C  ");
+        if (v != null) s.append(String.format(java.util.Locale.US, "%.1f V", v));
+        if (!d.alerts.isEmpty()) s.append("  ⚠ ").append(d.alerts.get(0).text);
+        return s.toString();
+    }
+
+    private PendingIntent openApp() {
+        Intent i = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        return PendingIntent.getActivity(this, 0, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    private Notification buildNotif(String text) {
+        PendingIntent stop = PendingIntent.getService(this, 1,
+                new Intent(this, ObdService.class).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE);
+        return new Notification.Builder(this, CH_SVC)
+                .setSmallIcon(R.drawable.ic_launcher)
+                .setContentTitle("Navara OBD")
+                .setContentText(text)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setContentIntent(openApp())
+                .addAction(new Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_launcher), "Detener", stop).build())
+                .build();
+    }
+
+    private void createChannels() {
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        nm.createNotificationChannel(new NotificationChannel(CH_SVC, "Conexión OBD", NotificationManager.IMPORTANCE_LOW));
+        NotificationChannel al = new NotificationChannel(CH_ALERT, "Alertas del motor", NotificationManager.IMPORTANCE_HIGH);
+        al.enableVibration(true);
+        nm.createNotificationChannel(al);
+    }
+
+    private void sleepI(long ms) {
+        long end = System.currentTimeMillis() + ms;
+        while (alive && !forceReconnect && System.currentTimeMillis() < end) {
+            if (!commands.isEmpty() && d.linkUp) return;
+            BleLink.sleep(200);
+        }
+    }
+}
