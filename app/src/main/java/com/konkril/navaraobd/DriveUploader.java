@@ -20,6 +20,45 @@ import java.util.Set;
  */
 public class DriveUploader {
     private static final String KEY = "pending_upload";
+    private static final String DONE = "uploaded_names";
+    private static volatile boolean snapBusy;
+
+    static void markDone(Context c, File f) {
+        SharedPreferences p = c.getSharedPreferences("navara_obd", Context.MODE_PRIVATE);
+        Set<String> s = new HashSet<>(p.getStringSet(DONE, new HashSet<>()));
+        s.add(f.getName() + "|" + f.length());
+        p.edit().putStringSet(DONE, s).apply();
+    }
+
+    static boolean isDone(Context c, File f) {
+        return c.getSharedPreferences("navara_obd", Context.MODE_PRIVATE)
+                .getStringSet(DONE, new HashSet<>()).contains(f.getName() + "|" + f.length());
+    }
+
+    /**
+     * Al encender: la radio se apaga junto con la llave y la app no alcanza a cerrar el viaje.
+     * Aquí se buscan los archivos que quedaron sin subir (o que crecieron después) y se ponen en cola.
+     */
+    public static void recoverOrphans(Context c, File openNow) {
+        for (File f : LogWriter.list(c)) {
+            if (f.length() == 0 || f.equals(openNow) || isDone(c, f)) continue;
+            if (System.currentTimeMillis() - f.lastModified() < 60_000) continue;
+            LogWriter.exportPublic(c, f);
+            enqueue(c, f);
+        }
+        uploadPending(c);
+    }
+
+    /** Durante el viaje: sube lo que va del registro (Google reemplaza el archivo por nombre). */
+    public static void uploadSnapshot(Context ctx, File... files) {
+        final Context c = ctx.getApplicationContext();
+        if (snapBusy || !configured(c)) return;
+        snapBusy = true;
+        new Thread(() -> {
+            try { for (File f : files) if (f != null && f.exists() && f.length() > 0) upload(c, f); }
+            finally { snapBusy = false; }
+        }, "drive-snapshot").start();
+    }
     private static volatile boolean busy;
 
     public static String url(Context c) {
@@ -52,6 +91,7 @@ public class DriveUploader {
                 for (String path : new HashSet<>(s)) {
                     File f = new File(path);
                     if (!f.exists() || f.length() == 0 || upload(c, f)) {
+                        if (f.exists() && f.length() > 0) markDone(c, f);
                         s.remove(path);
                         p.edit().putStringSet(KEY, new HashSet<>(s)).apply();
                     }

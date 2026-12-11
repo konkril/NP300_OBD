@@ -38,7 +38,7 @@ public class LogWriter {
     // resumen del viaje
     private double maxCool = -999, maxRpm, maxSpeed, maxBoost = -9, minVoltRun = 99, maxVolt, maxIat = -999, distKm;
     private long runningMs;
-    private int rows;
+    private int rows, stRows;
 
     public LogWriter(Context c) { ctx = c.getApplicationContext(); }
 
@@ -135,6 +135,7 @@ public class LogWriter {
                     + "," + fmt(d.get("coolant"), 0) + "," + fmt(d.get("iat"), 0) + "," + fmt(d.get("map"), 0)
                     + "," + fmt(d.get("maf"), 1) + "," + fmt(d.get("rail"), 0) + "," + fmt(d.get("load"), 0)
                     + "," + fmt(d.get("throttle"), 0) + "," + fmt(d.volts(), 2) + "\n");
+            if (++stRows % 30 == 0) st.flush();
         } catch (Exception ignored) { }
     }
 
@@ -178,6 +179,13 @@ public class LogWriter {
             DriveUploader.enqueue(ctx, c); DriveUploader.enqueue(ctx, e);
         }
         rows = 0; runningMs = 0; distKm = 0; maxCool = -999; maxRpm = 0; maxSpeed = 0; maxBoost = -9; minVoltRun = 99; maxVolt = 0; maxIat = -999;
+    }
+
+    /** Escribe a disco todo lo pendiente y devuelve los archivos del viaje abierto. */
+    public synchronized File[] flushAll() {
+        try { if (csv != null) csv.flush(); if (ev != null) ev.flush(); if (st != null) st.flush(); } catch (Exception ignored) { }
+        if (csv == null) return new File[0];
+        return st != null ? new File[]{csvFile, evFile, stFile} : new File[]{csvFile, evFile};
     }
 
     public synchronized File currentCsv() { return csv != null ? csvFile : null; }

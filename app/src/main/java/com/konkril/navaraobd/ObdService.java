@@ -128,7 +128,10 @@ public class ObdService extends Service {
     @Override public IBinder onBind(Intent intent) { return null; }
 
     // ---------- bucle principal ----------
+    private long lastSnap;
+
     private void loop() {
+        try { DriveUploader.recoverOrphans(this, null); } catch (Exception ignored) { }
         while (alive) {
             String addr = prefs.deviceAddr();
             if (addr.isEmpty()) {
@@ -177,7 +180,7 @@ public class ObdService extends Service {
         System.arraycopy(s, 0, d.supported, 0, s.length);
         d.protocol = elm.protocol;
         d.ecuUp = true;
-        rpmMiss = 0; cycle = 0; slowIdx = 0;
+        rpmMiss = 0; cycle = 0; slowIdx = 0; lastSnap = 0;
         d.resetTrip();
         lastFuelT = 0;
         fast.clear(); slow.clear();
@@ -221,6 +224,12 @@ public class ObdService extends Service {
         accumulateTrip();
         evaluate();
         log.row(d);
+        long nowS = System.currentTimeMillis();
+        if (lastSnap == 0) lastSnap = nowS;
+        if (nowS - lastSnap > 5 * 60_000) {          // cada 5 min: copia parcial al Drive
+            lastSnap = nowS;
+            DriveUploader.uploadSnapshot(this, log.flushAll());
+        }
         publish(false);
     }
 
