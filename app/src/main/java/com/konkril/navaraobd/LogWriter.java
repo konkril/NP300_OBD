@@ -26,7 +26,7 @@ import java.util.Locale;
  */
 public class LogWriter {
     public static final String PUBLIC_DIR = Environment.DIRECTORY_DOWNLOADS + "/NavaraOBD";
-    private static final String[] EXTRA = {"volt", "boost_bar"};
+    private static final String[] EXTRA = {"volt", "boost_bar", "fuel_lh", "trip_km", "trip_l"};
 
     private final Context ctx;
     private BufferedWriter csv, ev;
@@ -89,6 +89,9 @@ public class LogWriter {
             for (Pid p : Pid.ALL) r.append(',').append(fmt(d.get(p.key), p.decimals));
             r.append(',').append(fmt(d.volts(), 2));
             r.append(',').append(fmt(d.boostBar(), 2));
+            r.append(',').append(fmt(d.fuelLh, 2));
+            r.append(',').append(fmt(d.tripKm, 3));
+            r.append(',').append(fmt(d.tripL, 3));
             r.append(',').append(d.mil == null ? "" : (d.mil ? "1" : "0"));
             r.append(',').append(d.dtcCount < 0 ? "" : String.valueOf(d.dtcCount));
             r.append(',').append(d.cycleMs);
@@ -131,13 +134,23 @@ public class LogWriter {
             if (maxBoost > -9) ev.write(String.format(Locale.US, "Turbo máx: %.2f bar%n", maxBoost));
             if (maxVolt > 0) ev.write(String.format(Locale.US, "Voltaje máx: %.2f V · mín con motor: %s%n", maxVolt,
                     minVoltRun < 99 ? String.format(Locale.US, "%.2f V", minVoltRun) : "--"));
+            ObdData od = ObdData.I;
+            if (od.tripL > 0.01) {
+                ev.write(String.format(Locale.US, "Consumo estimado: %.2f L (%.3f gal) · %.1f km/gal · %.1f L/100 km%n",
+                        od.tripL, od.tripL / ObdData.GAL, od.tripKmPerGal(), od.tripL100()));
+                double price = new Prefs(ctx).lim("fuel_price");
+                if (price > 0) ev.write(String.format(Locale.US, "Costo aprox.: RD$ %.0f%n", od.tripL / ObdData.GAL * price));
+            }
             ev.write("Filas: " + rows + "\n");
             ev.flush(); ev.close();
         } catch (Exception ignored) { }
         csv = null; ev = null;
         File c = csvFile, e = evFile;
         if (rows < 5) { c.delete(); e.delete(); }   // viajes vacíos no se guardan
-        else { exportPublic(ctx, c); exportPublic(ctx, e); }
+        else {
+            exportPublic(ctx, c); exportPublic(ctx, e);
+            DriveUploader.enqueue(ctx, c); DriveUploader.enqueue(ctx, e);
+        }
         rows = 0; runningMs = 0; distKm = 0; maxCool = -999; maxRpm = 0; maxSpeed = 0; maxBoost = -9; minVoltRun = 99; maxVolt = 0; maxIat = -999;
     }
 
@@ -219,6 +232,8 @@ public class LogWriter {
             return null;
         }
     }
+
+    static String fmt(double v, int dec) { return fmt(Double.valueOf(v), dec); }
 
     static String fmt(Double v, int dec) {
         if (v == null || v.isNaN()) return "";

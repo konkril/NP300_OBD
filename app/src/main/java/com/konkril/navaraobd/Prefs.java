@@ -30,6 +30,8 @@ public class Prefs {
         {"iat_max",    "Aire de admisión máximo (°C)",           "65"},
         {"oil_max",    "Aceite máximo (°C)",                     "125"},
         {"speed_max",  "Velocidad máxima (km/h, 0 = sin aviso)", "0"},
+        {"fuel_cal",   "Consumo: factor de calibración (1.0 = de fábrica)", "1.0"},
+        {"fuel_price", "Precio del gasoil (RD$ por galón, 0 = no mostrar)", "0"},
     };
 
     public double lim(String key) {
@@ -38,6 +40,10 @@ public class Prefs {
         }
         return 0;
     }
+
+    /** URL del script de Google Drive (vacío = la que viene compilada). */
+    public String driveUrl() { return p.getString("drive_url", "").trim(); }
+    public void setDriveUrl(String u) { p.edit().putString("drive_url", u == null ? "" : u.trim()).apply(); }
 
     public String limRaw(String key, String def) { return p.getString(key, def); }
     public void setLim(String key, String v) { p.edit().putString(key, v).apply(); }

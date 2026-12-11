@@ -31,7 +31,8 @@ public class AlertEngine {
         if (d.engineRunning()) { if (runningSince == 0) runningSince = now0; } else runningSince = 0;
         Double v = d.volts();
         if (v != null && !v.isNaN()) {
-            if (d.engineRunning()) {
+            Double rr = d.get("rpm");
+            if (d.engineRunning() && rr != null && rr > 650) {
                 // Los primeros 45 s tras arrancar el voltaje todavía está subiendo: no alertar
                 boolean warmup = now0 - runningSince < 45_000;
                 if (!warmup && v < p.lim("volt_run_lo")) raw.add(new Alert("volt", WARN, f("Alternador no carga: %.1f V", v)));

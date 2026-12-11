@@ -47,7 +47,7 @@ public class ObdService extends Service {
     private final int[] misses = new int[0x100];
     private final boolean[] everOk = new boolean[0x100];
     private int cycle, slowIdx, rpmMiss;
-    private long lastWidget, lastNotif;
+    private long lastWidget, lastNotif, lastFuelT;
 
     // ---------- API estática para la pantalla ----------
     public static void start(Context c) {
@@ -165,6 +165,8 @@ public class ObdService extends Service {
         d.protocol = elm.protocol;
         d.ecuUp = true;
         rpmMiss = 0; cycle = 0; slowIdx = 0;
+        d.resetTrip();
+        lastFuelT = 0;
         fast.clear(); slow.clear();
         for (int i = 0; i < misses.length; i++) { misses[i] = 0; everOk[i] = false; }
         for (Pid p : Pid.ALL) {
@@ -174,6 +176,7 @@ public class ObdService extends Service {
         // Lectura inicial completa de los lentos
         for (Pid p : new ArrayList<>(slow)) readPid(p);
         readMil();
+        DriveUploader.uploadPending(this);      // por si quedó algo sin subir
         if (prefs.logging()) {
             log.open(d);
             log.event("ECU en línea · " + d.protocol + " · " + fast.size() + " rápidos / " + slow.size() + " lentos");
@@ -200,9 +203,24 @@ public class ObdService extends Service {
             }
         }
         d.cycleMs = System.currentTimeMillis() - t0;
+        accumulateTrip();
         evaluate();
         log.row(d);
         publish(false);
+    }
+
+    private void accumulateTrip() {
+        long now = System.currentTimeMillis();
+        double lh = ObdData.estimateLh(d.get("rpm"), d.get("load"), prefs.lim("fuel_cal"));
+        d.fuelLh = lh;
+        d.v.put("fuel_lh", lh);
+        if (lastFuelT > 0) {
+            long dt = Math.min(now - lastFuelT, 5000);
+            d.tripL += lh * dt / 3_600_000.0;
+            Double sp = d.get("speed");
+            if (sp != null) d.tripKm += sp * dt / 3_600_000.0;
+        }
+        lastFuelT = now;
     }
 
     private void readPid(Pid p) throws IOException {
@@ -285,7 +303,11 @@ public class ObdService extends Service {
     }
 
     private void closeTrip() {
-        if (log.isOpen()) { log.event("Fin del registro"); log.close(); }
+        if (log.isOpen()) {
+            log.event("Fin del registro");
+            log.close();
+            DriveUploader.uploadPending(this);
+        }
     }
 
     // ---------- alertas ----------

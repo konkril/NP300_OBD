@@ -23,10 +23,17 @@ App Android liviana (sin librerías externas) para la radio TS20 (en realidad An
 3. Toca **VEEPEAK** y elige el que tiene ★ (no se empareja desde los ajustes de Bluetooth: lo hace la app).
 4. Pon el widget en Car Launcher si lo acepta.
 
-## Subir registros al Drive para el análisis
-- **REGISTROS** → toca un viaje (o **Compartir todos**) → **Drive**, a una carpeta `NavaraOBD`.
-- Si la radio no tiene Drive, los archivos están en `Descargas/NavaraOBD`: pásalos al teléfono y súbelos desde ahí.
-- Con eso puedo revisar temperaturas, carga del alternador, turbo y códigos, y ajustar los umbrales a tu motor.
+## Registros en el Drive (automático)
+Al terminar cada viaje la app envía el CSV y el `_eventos.txt` a la carpeta **NavaraOBD** de tu Google Drive
+mediante el script `drive/NavaraOBD_Drive.gs` (las instrucciones están dentro del archivo). Si no hay internet
+quedan en cola y se suben en el próximo viaje. El enlace del script se guarda como secreto `DRIVE_URL` del repo
+o en **AJUSTES**.
+
+## Consumo de combustible
+La ECU de la YD25 no entrega consumo, así que se **estima** con carga y RPM. Se muestra en litros/hora y en la
+barra de viaje (km, galones, km/gal, L/100 km y RD$ si pones el precio). Para afinarlo: llena el tanque, anota
+los galones al volver a llenar y compáralos con los de la app; ajusta **Consumo: factor de calibración**
+(galones reales ÷ galones de la app).
 
 ## Notas
 - Tus umbrales iniciales: refrigerante 103 °C (aviso) / 108 °C (peligro), alternador < 13.2 V, turbo > 1.40 bar. Se ajustan después de ver los registros reales.
