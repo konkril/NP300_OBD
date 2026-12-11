@@ -11,7 +11,7 @@
  *  5. Copia la URL que termina en /exec y agrégale ?token=CLAVE
  *     Ese enlace completo va en GitHub → Settings → Secrets and variables → Actions → DRIVE_URL.
  */
-const CLAVE = 'PON_AQUI_TU_CLAVE';
+const CLAVE = pG48Lgd9Gb0PXa5I;
 const CARPETA = 'NavaraOBD';
 
 function carpeta_() {
