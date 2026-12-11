@@ -22,7 +22,7 @@ public class Prefs {
     public static final String[][] LIMITS = {
         {"cool_warn",  "Refrigerante: aviso (°C)",               "103"},
         {"cool_crit",  "Refrigerante: peligro (°C)",             "108"},
-        {"volt_run_lo","Voltaje mínimo con motor encendido (V)", "13.2"},
+        {"volt_run_lo","Voltaje mínimo con motor encendido (V)", "12.8"},
         {"volt_hi",    "Voltaje máximo (V)",                     "15.0"},
         {"volt_off_lo","Batería baja con motor apagado (V)",     "12.0"},
         {"rpm_max",    "RPM máximas",                            "4200"},

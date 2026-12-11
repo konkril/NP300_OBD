@@ -16,7 +16,9 @@ public class Elm327 {
 
     public void init() throws IOException {
         String z = link.send("ATZ", 3000);
-        version = clean(z).replace("\n", " ").trim();
+        String zz = clean(z).replace("\n", " ").trim();
+        int e = zz.indexOf("ELM");
+        version = e >= 0 ? zz.substring(e).trim() : zz.replaceAll("[^A-Z0-9 .]", "").trim();
         BleLink.sleep(300);
         link.send("ATE0", 1500);
         link.send("ATL0", 1500);
