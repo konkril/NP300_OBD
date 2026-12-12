@@ -55,7 +55,7 @@ public class MainActivity extends Activity implements ObdService.Listener {
     private int page = 0, period = 0;
     private final TextView[] tabs = new TextView[3];
     private final Button[] periodBtns = new Button[3];
-    private TextView tripsList, tripsExtra, tankLine;
+    private TextView tripsList, tripsExtra, tankLine, liveHead;
     private final java.util.Map<String, TextView> tiles = new java.util.HashMap<>();
     private long lastTripsRefresh;
     private GaugeView gRpm, gSpeed, gCool, gVolt, gBoost, gLoad, gFuel, gIat;
@@ -82,6 +82,7 @@ public class MainActivity extends Activity implements ObdService.Listener {
         statusText.setPadding(dp(8), 0, dp(8), 0);
         top.addView(statusDot);
         top.addView(statusText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        top.addView(button("MÁS DATOS", v -> showMore()));
         top.addView(button("CÓDIGOS", v -> readCodes()));
         top.addView(button("REGISTROS", v -> showLogs()));
         top.addView(button("AJUSTES", v -> showSettings()));
@@ -103,10 +104,10 @@ public class MainActivity extends Activity implements ObdService.Listener {
         tripBar.setGravity(Gravity.CENTER);
         tripBar.setSingleLine(true);
         tripBar.setPadding(dp(8), dp(4), dp(8), 0);
-        root.addView(tripBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        tripBar.setVisibility(View.GONE);      // el viaje ahora vive en la pantalla de consumo
 
         // Contenido
-        FrameLayout content = new SwipeFrame(this, dir -> showPage(Math.max(0, Math.min(2, page + dir))));
+        FrameLayout content = new SwipeFrame(this, dir -> showPage(Math.max(0, Math.min(1, page + dir))));
         gaugesPanel = new LinearLayout(this);
         gaugesPanel.setOrientation(LinearLayout.VERTICAL);
         gRpm = new GaugeView(this, "RPM", "rpm", 0, 5000, 0);
@@ -115,7 +116,7 @@ public class MainActivity extends Activity implements ObdService.Listener {
         gVolt = new GaugeView(this, "BATERÍA", "voltios", 10, 16, 1);
         gBoost = new GaugeView(this, "TURBO", "bar", -0.2, 1.6, 2);
         gLoad = new GaugeView(this, "CARGA MOTOR", "%", 0, 100, 0);
-        gFuel = new GaugeView(this, "CONSUMO DEL VIAJE", "km por galón", 0, 60, 1);
+        gFuel = new GaugeView(this, "ACELERADOR", "% del pedal", 0, 100, 0);
         gIat = new GaugeView(this, "AIRE ADMISIÓN", "°C", 0, 80, 0);
         gaugesPanel.addView(row(gRpm, gSpeed, gCool, gVolt), weight());
         gaugesPanel.addView(row(gBoost, gLoad, gFuel, gIat), weight());
@@ -124,16 +125,12 @@ public class MainActivity extends Activity implements ObdService.Listener {
         morePanel = new ScrollView(this);
         LinearLayout moreBox = new LinearLayout(this);
         moreBox.setOrientation(LinearLayout.VERTICAL);
-        Button bExp = button("EXPLORAR SENSORES", v -> confirmExplore());
-        bExp.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(60)));
-        moreBox.addView(bExp);
         moreText = text("", 20, Color.WHITE);
         moreText.setTypeface(Typeface.MONOSPACE);
         moreText.setPadding(dp(12), dp(8), dp(12), dp(8));
         moreBox.addView(moreText);
         morePanel.addView(moreBox);
-        morePanel.setVisibility(View.GONE);
-        content.addView(morePanel);
+        // MÁS DATOS se abre con su botón (pantalla aparte)
 
         tripsPanel = buildTripsPanel();
         tripsPanel.setVisibility(View.GONE);
@@ -146,8 +143,8 @@ public class MainActivity extends Activity implements ObdService.Listener {
         // Pestañas de abajo (también se cambia deslizando)
         LinearLayout tabRow = new LinearLayout(this);
         tabRow.setGravity(Gravity.CENTER);
-        String[] names = {"INDICADORES", "VEHÍCULO", "RECORRIDOS Y GASTOS"};
-        for (int i = 0; i < 3; i++) {
+        String[] names = {"TÉCNICO", "CONSUMO Y GASTOS"};
+        for (int i = 0; i < 2; i++) {
             final int pg = i;
             TextView t = text(names[i], 17, Color.GRAY);
             t.setTypeface(Typeface.DEFAULT_BOLD);
@@ -167,6 +164,7 @@ public class MainActivity extends Activity implements ObdService.Listener {
         super.onResume();
         ObdService.listeners.add(this);
         DriveUploader.uploadPending(this);
+        SheetSync.sync(this, false);
         if (missingPerms().isEmpty() && !ObdService.isRunning()) ObdService.start(this);
         onUpdate();
     }
@@ -253,12 +251,13 @@ public class MainActivity extends Activity implements ObdService.Listener {
         gVolt.set(v, levelFor("volt", "volth"));
         gBoost.set(boost, boost != null && boost > prefs.lim("boost_max") ? GaugeView.WARN : GaugeView.OK);
         gLoad.set(d.get("load"), GaugeView.OK);
-        gFuel.set(d.ecuUp && d.tripKm > 0.5 && d.tripKmPerGal() > 0 ? d.tripKmPerGal() : null, GaugeView.OK);
+        Double ped = d.get("n_pedal") != null ? d.get("n_pedal") : d.get("throttle");
+        gFuel.set(ped, GaugeView.OK);
         tripBar.setText(tripLine());
         gIat.set(iat, iat != null && iat > prefs.lim("iat_max") ? GaugeView.WARN : GaugeView.OK);
 
-        if (page == 1) moreText.setText(moreData());
-        if (page == 2) refreshTrips();
+        if (moreDlg != null && moreDlg.isShowing()) moreText.setText(moreData());
+        if (page == 1) refreshTrips();
     }
 
     private String tripLine() {
@@ -286,9 +285,8 @@ public class MainActivity extends Activity implements ObdService.Listener {
     private void showPage(int p) {
         page = p;
         gaugesPanel.setVisibility(p == 0 ? View.VISIBLE : View.GONE);
-        morePanel.setVisibility(p == 1 ? View.VISIBLE : View.GONE);
-        tripsPanel.setVisibility(p == 2 ? View.VISIBLE : View.GONE);
-        for (int i = 0; i < 3; i++) {
+        tripsPanel.setVisibility(p == 1 ? View.VISIBLE : View.GONE);
+        for (int i = 0; i < 2; i++) {
             tabs[i].setTextColor(i == p ? GaugeView.OK : Color.GRAY);
             tabs[i].setText((i == p ? "● " : "○ ") + tabs[i].getText().toString().replaceAll("^[●○] ", ""));
         }
@@ -296,155 +294,119 @@ public class MainActivity extends Activity implements ObdService.Listener {
         onUpdate();
     }
 
+    // ======================= MÁS DATOS (pantalla aparte) =======================
+    private android.app.Dialog moreDlg;
+
+    private void showMore() {
+        if (moreDlg == null) {
+            moreDlg = new android.app.Dialog(this, android.R.style.Theme_Material_NoActionBar_Fullscreen);
+            LinearLayout root = new LinearLayout(this);
+            root.setOrientation(LinearLayout.VERTICAL);
+            root.setBackgroundColor(Color.BLACK);
+            root.setPadding(dp(12), dp(8), dp(12), dp(8));
+            LinearLayout head = new LinearLayout(this);
+            head.setGravity(Gravity.CENTER_VERTICAL);
+            TextView t = text("DATOS DEL VEHÍCULO", 24, Color.WHITE);
+            t.setTypeface(Typeface.DEFAULT_BOLD);
+            head.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            head.addView(button("EXPLORAR SENSORES", v -> confirmExplore()));
+            head.addView(button("✕ CERRAR", v -> moreDlg.dismiss()));
+            root.addView(head, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(64)));
+            if (morePanel.getParent() != null) ((ViewGroup) morePanel.getParent()).removeView(morePanel);
+            morePanel.setVisibility(View.VISIBLE);
+            root.addView(morePanel, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+            moreDlg.setContentView(root);
+        }
+        moreText.setText(moreData());
+        moreDlg.show();
+    }
+
     // ======================= recorridos y gastos =======================
     private LinearLayout buildTripsPanel() {
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
 
+        // --- Viaje actual ---
+        liveHead = text("VIAJE ACTUAL", 17, GaugeView.OK);
+        liveHead.setTypeface(Typeface.DEFAULT_BOLD);
+        liveHead.setPadding(dp(6), 0, 0, 0);
+        panel.addView(liveHead);
+        panel.addView(tileRow(new String[][]{{"l_rend", "RENDIMIENTO km/gal"}, {"l_cons", "CONSUMO gal / 100 km"},
+                {"l_gal", "GALONES"}, {"l_rd", "GASTO RD$"}}), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+
+        // --- Periodos ---
         LinearLayout periods = new LinearLayout(this);
         String[] pn = {"HOY", "ESTA SEMANA", "ESTE MES"};
         for (int i = 0; i < 3; i++) {
             final int pi = i;
             Button b = button(pn[i], v -> { period = pi; lastTripsRefresh = 0; refreshTrips(); });
-            b.setLayoutParams(new LinearLayout.LayoutParams(0, dp(56), 1));
+            b.setLayoutParams(new LinearLayout.LayoutParams(0, dp(52), 1));
             periodBtns[i] = b;
             periods.addView(b);
         }
-        panel.addView(periods);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        plp.topMargin = dp(6);
+        panel.addView(periods, plp);
+        panel.addView(tileRow(new String[][]{{"km", "KILÓMETROS"}, {"gal", "GALONES"}, {"rd", "GASTO RD$"},
+                {"kmgal", "RENDIMIENTO km/gal"}}), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
 
-        String[][] grid = {{"km", "KILÓMETROS"}, {"gal", "GALONES"}, {"rd", "GASTO RD$"},
-                           {"kmgal", "KM POR GALÓN"}, {"time", "MANEJANDO"}, {"trips", "VIAJES"}};
-        for (int r = 0; r < 2; r++) {
-            LinearLayout row = new LinearLayout(this);
-            for (int c = 0; c < 3; c++) {
-                String[] g = grid[r * 3 + c];
-                LinearLayout tile = new LinearLayout(this);
-                tile.setOrientation(LinearLayout.VERTICAL);
-                tile.setGravity(Gravity.CENTER);
-                GradientDrawable bg = new GradientDrawable();
-                bg.setColor(Color.rgb(22, 26, 31));
-                bg.setCornerRadius(dp(14));
-                tile.setBackground(bg);
-                TextView val = text("--", 34, Color.WHITE);
-                val.setTypeface(Typeface.DEFAULT_BOLD);
-                val.setGravity(Gravity.CENTER);
-                TextView lab = text(g[1], 15, Color.rgb(160, 168, 176));
-                lab.setGravity(Gravity.CENTER);
-                tile.addView(val);
-                tile.addView(lab);
-                tiles.put(g[0], val);
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1);
-                lp.setMargins(dp(4), dp(4), dp(4), dp(4));
-                row.addView(tile, lp);
-            }
-            panel.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-        }
-
-        LinearLayout tankRow = new LinearLayout(this);
-        tankRow.setGravity(Gravity.CENTER_VERTICAL);
-        tankLine = text("", 18, Color.WHITE);
-        tankLine.setPadding(dp(8), 0, dp(8), 0);
-        tankRow.addView(tankLine, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        Button bFill = button("⛽ LLENÉ EL TANQUE", v -> fillDialog());
-        bFill.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(56)));
-        GradientDrawable fb = new GradientDrawable();
-        fb.setColor(Color.rgb(30, 110, 70));
-        fb.setCornerRadius(dp(10));
-        bFill.setBackground(fb);
-        tankRow.addView(bFill);
-        panel.addView(tankRow);
-
-        tripsExtra = text("", 18, Color.rgb(200, 206, 212));
+        tripsExtra = text("", 17, Color.rgb(200, 206, 212));
         tripsExtra.setGravity(Gravity.CENTER);
-        tripsExtra.setPadding(0, dp(4), 0, dp(4));
         panel.addView(tripsExtra);
+        tankLine = text("", 17, Color.WHITE);
+        tankLine.setGravity(Gravity.CENTER);
+        tankLine.setPadding(0, dp(2), 0, dp(2));
+        panel.addView(tankLine);
 
         ScrollView sv = new ScrollView(this);
-        tripsList = text("", 17, Color.rgb(200, 206, 212));
+        tripsList = text("", 16, Color.rgb(200, 206, 212));
         tripsList.setTypeface(Typeface.MONOSPACE);
         tripsList.setPadding(dp(12), 0, dp(12), dp(4));
         sv.addView(tripsList);
-        panel.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.9f));
+        panel.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.8f));
         return panel;
     }
 
+    private LinearLayout tileRow(String[][] items) {
+        LinearLayout row = new LinearLayout(this);
+        for (String[] g : items) {
+            LinearLayout tile = new LinearLayout(this);
+            tile.setOrientation(LinearLayout.VERTICAL);
+            tile.setGravity(Gravity.CENTER);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(Color.rgb(22, 26, 31));
+            bg.setCornerRadius(dp(14));
+            tile.setBackground(bg);
+            TextView val = text("--", 32, Color.WHITE);
+            val.setTypeface(Typeface.DEFAULT_BOLD);
+            val.setGravity(Gravity.CENTER);
+            TextView lab = text(g[1], 14, Color.rgb(160, 168, 176));
+            lab.setGravity(Gravity.CENTER);
+            tile.addView(val);
+            tile.addView(lab);
+            tiles.put(g[0], val);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1);
+            lp.setMargins(dp(4), dp(4), dp(4), dp(4));
+            row.addView(tile, lp);
+        }
+        return row;
+    }
+
     private String tankStatus() {
-        if (prefs.fillTime() == 0) return "Tanque: toca el botón la próxima vez que llenes y la app empieza a contar.";
+        long ft = prefs.fillTime();
+        String info = SheetSync.lastInfo(this);
+        if (ft == 0) return DriveUploader.configured(this)
+                ? "Tanque: esperando leer tus cargas de Flota Pro (necesita internet y el script actualizado)."
+                : "Tanque: sin conexión con Flota Pro.";
         double used = d.fillRawGal * prefs.lim("fuel_cal");
-        double tank = prefs.lim("tank_gal");
-        double left = Math.max(0, tank - used);
+        double left = Math.max(0, prefs.lim("tank_gal") - used);
         double kmg = d.fillKm > 20 && used > 0.3 ? d.fillKm / used : 43;
-        return String.format(Locale.US, "Tanque: usados %.1f gal desde el %s · quedan ≈ %.1f gal ≈ %,.0f km",
-                used, new SimpleDateFormat("dd/MM", Locale.US).format(new java.util.Date(prefs.fillTime())), left, left * kmg);
+        return String.format(Locale.US, "Tanque: %.1f gal usados desde la carga del %s · quedan ≈ %.1f gal (≈ %,.0f km)",
+                used, new SimpleDateFormat("dd/MM", Locale.US).format(new java.util.Date(ft)), left, left * kmg)
+                + (info.isEmpty() ? "" : "\n" + info);
     }
 
-    /** Al llenar: con los galones reales la app ajusta sola su cálculo de consumo. */
-    private void fillDialog() {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(20), dp(8), dp(20), dp(8));
-        EditText eGal = field(box, "Galones que echaste (hasta que la bomba cortó)", "");
-        EditText eRd = field(box, "Monto pagado RD$ (opcional, actualiza el precio)", "");
-        EditText eOdo = field(box, "Odómetro del tablero (opcional)", "");
-        new AlertDialog.Builder(this).setTitle("⛽ Llené el tanque").setView(box)
-                .setPositiveButton("Guardar", (x, y) -> saveFill(num(eGal), num(eRd), num(eOdo)))
-                .setNegativeButton("Cancelar", null).show();
-    }
-
-    private EditText field(LinearLayout box, String label, String val) {
-        TextView t = text(label, 16, Color.LTGRAY);
-        t.setPadding(0, dp(10), 0, 0);
-        box.addView(t);
-        EditText e = new EditText(this);
-        e.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        e.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
-        e.setText(val);
-        box.addView(e);
-        return e;
-    }
-
-    private static double num(EditText e) {
-        try { return Double.parseDouble(e.getText().toString().trim().replace(",", "")); } catch (Exception x) { return 0; }
-    }
-
-    private void saveFill(double gal, double rd, double odoIn) {
-        if (gal <= 0) { toast("Pon los galones"); return; }
-        boolean first = prefs.fillTime() == 0;
-        double raw = d.fillRawGal, km = d.fillKm, oldCal = prefs.lim("fuel_cal"), newCal = oldCal;
-        StringBuilder msg = new StringBuilder();
-        if (!first && raw > 2) {
-            double c = Math.max(0.7, Math.min(2.0, gal / raw));
-            newCal = raw >= 8 ? c : (oldCal + c) / 2;          // tanques cortos pesan la mitad
-            prefs.setLim("fuel_cal", String.format(Locale.US, "%.3f", newCal));
-            msg.append(String.format(Locale.US, "Desde el llenado anterior: %.0f km reales con %.2f galones = %.1f km/gal.%n"
-                    + "La app había calculado %.2f gal; calibración ajustada de %.2f a %.2f.", km, gal, km / gal, raw * oldCal, oldCal, newCal));
-        } else if (first) {
-            msg.append("Listo. Desde ahora la app cuenta lo que gastas hasta el próximo llenado y se calibra sola.");
-        } else {
-            msg.append("Guardado. Fue muy poco recorrido para calibrar; se usará en el próximo llenado.");
-        }
-        if (rd > 0) {
-            prefs.setLim("fuel_price", String.format(Locale.US, "%.2f", rd / gal));
-            msg.append(String.format(Locale.US, "%nPrecio actualizado: RD$ %.2f por galón.", rd / gal));
-        }
-        if (odoIn > 0) prefs.setLim("odo", String.format(Locale.US, "%.0f", odoIn - d.tripKmObd));
-        try {
-            File f = new File(getFilesDir(), "navara_llenados.csv");
-            boolean isNew = !f.exists();
-            try (java.io.FileWriter w = new java.io.FileWriter(f, true)) {
-                if (isNew) w.write("fecha,galones,rd,precio,odometro,km_reales,km_gal_real,galones_app,calibracion\n");
-                w.write(String.format(Locale.US, "%s,%.3f,%.0f,%.2f,%.0f,%.1f,%.1f,%.3f,%.3f%n",
-                        new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(new java.util.Date()), gal, rd,
-                        rd > 0 ? rd / gal : 0, odoIn, first ? 0 : km, first || gal <= 0 ? 0 : km / gal, raw * oldCal, newCal));
-            }
-            DriveUploader.uploadSnapshot(this, f);
-        } catch (Exception ignored) { }
-        d.fillRawGal = 0; d.fillKm = 0;
-        prefs.resetFill();
-        new AlertDialog.Builder(this).setTitle("⛽ Tanque lleno").setMessage(msg.toString()).setPositiveButton("OK", null).show();
-        lastTripsRefresh = 0;
-        refreshTrips();
-    }
+    private static String f1(double v) { return String.format(Locale.US, "%.1f", v); }
 
     private void refreshTrips() {
         long now = System.currentTimeMillis();
@@ -456,24 +418,35 @@ public class MainActivity extends Activity implements ObdService.Listener {
             g.setCornerRadius(dp(10));
             periodBtns[i].setBackground(g);
         }
-        double price = prefs.lim("fuel_price");
+        double price = prefs.lim("fuel_price"), cal = prefs.lim("fuel_cal");
+
+        // Viaje actual
+        boolean live = d.tripStart > 0 && d.ecuUp;
+        double gal = d.tripGal();
+        tiles.get("l_rend").setText(live && d.tripKm > 0.5 && gal > 0.01 ? f1(d.tripKm / gal) : "--");
+        tiles.get("l_cons").setText(live && d.tripKm > 0.5 ? String.format(Locale.US, "%.2f", gal * 100 / d.tripKm) : "--");
+        tiles.get("l_gal").setText(live ? String.format(Locale.US, "%.2f", gal) : "--");
+        tiles.get("l_rd").setText(live && price > 0 ? String.format(Locale.US, "%,.0f", gal * price) : "--");
+        liveHead.setText(live ? String.format(Locale.US, "VIAJE ACTUAL  ·  %.1f km  ·  %d min  ·  ahora %.2f gal/h",
+                d.tripKm, (now - d.tripStart) / 60000, d.galPerHour()) : "VIAJE ACTUAL  ·  sin viaje en curso");
+
+        // Periodo
         List<TripHistory.Trip> all = TripHistory.load(this);
-        if (d.ecuUp && d.tripStart > 0) all.add(TripHistory.fromLive(d, price));   // el viaje de ahora también cuenta
+        if (live) all.add(TripHistory.fromLive(d, price, cal));
         long from = TripHistory.periodStart(period);
         TripHistory.Totals t = TripHistory.totals(all, from);
-
         tiles.get("km").setText(String.format(Locale.US, "%,.1f", t.km));
         tiles.get("gal").setText(String.format(Locale.US, "%.2f", t.gal));
         tiles.get("rd").setText(price > 0 ? String.format(Locale.US, "%,.0f", t.cost) : "--");
-        tiles.get("kmgal").setText(t.kmPerGal() > 0 && t.km > 1 ? String.format(Locale.US, "%.1f", t.kmPerGal()) : "--");
-        long mins = Math.round(t.runMin);
-        tiles.get("time").setText(mins >= 60 ? (mins / 60) + " h " + (mins % 60) + " m" : mins + " min");
-        tiles.get("trips").setText(String.valueOf(t.trips));
+        tiles.get("kmgal").setText(t.kmPerGal() > 0 && t.km > 1 ? f1(t.kmPerGal()) : "--");
 
         StringBuilder ex = new StringBuilder();
         if (t.runMin > 0.5) {
-            ex.append(String.format(Locale.US, "Velocidad promedio %.0f km/h  ·  máxima %.0f km/h  ·  en ralentí %.0f%% del tiempo",
-                    t.avgSpeed(), t.vmax, t.idlePct()));
+            long mins = Math.round(t.runMin);
+            ex.append(t.trips).append(t.trips == 1 ? " viaje" : " viajes").append("  ·  ")
+              .append(mins >= 60 ? (mins / 60) + " h " + (mins % 60) + " min" : mins + " min").append(" manejando");
+            ex.append(String.format(Locale.US, "  ·  prom. %.0f km/h  ·  máx. %.0f km/h  ·  ralentí %.0f%%", t.avgSpeed(), t.vmax, t.idlePct()));
+            if (t.km > 0.5) ex.append(String.format(Locale.US, "  ·  %.2f gal/100 km", t.gal * 100 / t.km));
             if (period > 0 && t.km > 0) {
                 int days = (int) Math.max(1, (now - from) / 86_400_000L + 1);
                 ex.append(String.format(Locale.US, "\nPromedio por día: %.1f km · RD$ %,.0f", t.km / days, t.cost / days));
@@ -487,71 +460,13 @@ public class MainActivity extends Activity implements ObdService.Listener {
         for (int i = all.size() - 1; i >= 0; i--) {
             TripHistory.Trip x = all.get(i);
             if (x.start < from) continue;
-            l.append(String.format(Locale.US, "%-16s %6.1f km  %5.2f gal  RD$ %,6.0f  %3.0f min%s%n",
-                    df.format(new java.util.Date(x.start)), x.km, x.gal, x.cost, x.runMin, x.live ? "  ← ahora" : ""));
+            l.append(String.format(Locale.US, "%-16s %6.1f km  %5.2f gal  %5s km/gal  RD$ %,5.0f  %3.0f min%s%n",
+                    df.format(new java.util.Date(x.start)), x.km, x.gal, x.gal > 0.01 && x.km > 0.5 ? f1(x.km / x.gal) : "--",
+                    x.cost, x.runMin, x.live ? "  ← ahora" : ""));
         }
         tripsList.setText(l);
     }
 
-    private String moreData() {
-        StringBuilder s = new StringBuilder();
-        s.append("Nissan NP300 Frontier D23 · YD25DDTi 2488 cc · manual 6 vel. · 08/2016 · gomas 265/70R17\n");
-        double odo = prefs.lim("odo"), oil = prefs.lim("oil_next");
-        if (odo > 0) {
-            double now = odo + d.tripKmObd;
-            s.append(line("Odómetro del tablero", String.format(Locale.US, "%,.0f", now), "km"));
-            if (oil > 0) {
-                double left = oil - now;
-                s.append(line("Cambio de aceite", left > 0
-                        ? String.format(Locale.US, "faltan %,.0f km de tablero (≈ %,.0f km reales)", left, left * d.speedFactor)
-                        : String.format(Locale.US, "¡VENCIDO hace %,.0f km!", -left), ""));
-            }
-        } else s.append("(Pon el odómetro en AJUSTES para ver km y cambio de aceite)\n");
-        s.append(line("Corrección de velocidad (GPS)", String.format(Locale.US, "+%.1f %%", (d.speedFactor - 1) * 100),
-                "el tablero marca de menos"));
-        s.append('\n');
-        s.append("— Motor —\n");
-        if (!d.ecuUp) s.append("(conecta y pon el contacto en ON para ver los datos)\n");
-        else {
-            Double sr = d.speedReal();
-            if (sr != null) s.append(line("Velocidad real / computadora", String.format(Locale.US, "%.0f / %s", sr,
-                    LogWriter.fmt(d.get("speed"), 0)), "km/h"));
-            for (Pid p : Pid.ALL) {
-                if (!d.supported[p.pid] || p.key.equals("speed")) continue;
-                Double x = d.get(p.key);
-                if (x == null) continue;
-                s.append(line(p.label, LogWriter.fmt(x, p.decimals), p.unit));
-            }
-            Double b = d.boostBar();
-            if (b != null) s.append(line("Turbo", LogWriter.fmt(b, 2), "bar"));
-            s.append(line("Consumo ahora", LogWriter.fmt(d.galPerHour(), 2), "gal/h"));
-            boolean any = false;
-            for (NPid n : NPid.ALL) {
-                Double x = d.get(n.key);
-                if (x == null) continue;
-                if (!any) { s.append("\n— Datos propios de Nissan —\n"); any = true; }
-                s.append(line(n.label, LogWriter.fmt(x, n.decimals), n.unit));
-            }
-        }
-        s.append("\n— Estado —\n");
-        s.append(line("Check engine", d.mil == null ? "--" : (d.mil ? "ENCENDIDO" : "apagado"), ""));
-        Double v = d.volts();
-        if (v != null) s.append(line("Batería", LogWriter.fmt(v, 2), "V"));
-        if (d.gpsFresh()) s.append(line("GPS", String.format(Locale.US, "%s km/h · altura %.0f m", LogWriter.fmt(d.gpsKmh, 0), d.alt), ""));
-        s.append(line("Adaptador", d.elmVersion.isEmpty() ? "--" : d.elmVersion + " · " + d.protocol, ""));
-        s.append(line("Subida al Drive", DriveUploader.configured(this)
-                ? (DriveUploader.pending(this) == 0 ? "al día" : DriveUploader.pending(this) + " archivo(s) en cola") : "sin configurar", ""));
-        s.append(line("Modo estudio", prefs.study() ? "activo" : "apagado", ""));
-        return s.toString();
-    }
-
-    private static String line(String label, String val, String unit) {
-        StringBuilder l = new StringBuilder(label);
-        while (l.length() < 30) l.append(' ');
-        return l + " " + val + (unit.isEmpty() || val.equals("--") ? "" : " " + unit) + "\n";
-    }
-
-    // ======================= códigos de falla =======================
     // ======================= pantalla de códigos =======================
     private android.app.Dialog dtcDlg;
     private LinearLayout dtcEngine, dtcModules;

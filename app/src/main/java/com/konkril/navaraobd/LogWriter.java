@@ -193,6 +193,30 @@ public class LogWriter {
 
     public synchronized File currentCsv() { return csv != null ? csvFile : null; }
 
+    /** Borra de la radio los registros de más de 30 días que ya están en el Drive (y su copia en Descargas). */
+    @SuppressWarnings("deprecation")
+    public static void cleanup(Context c) {
+        long limit = System.currentTimeMillis() - 30L * 86_400_000L;
+        for (File f : list(c)) {
+            if (f.lastModified() > limit || !DriveUploader.isDone(c, f)) continue;
+            String name = f.getName();
+            f.delete();
+            try {
+                ContentResolver cr = c.getContentResolver();
+                if (android.os.Build.VERSION.SDK_INT >= 29) {
+                    cr.delete(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                            MediaStore.MediaColumns.DISPLAY_NAME + "=? AND " + MediaStore.MediaColumns.RELATIVE_PATH + " LIKE ?",
+                            new String[]{name, PUBLIC_DIR + "%"});
+                } else {
+                    File pub = new File(new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "NavaraOBD"), name);
+                    cr.delete(MediaStore.Files.getContentUri("external"), MediaStore.MediaColumns.DATA + "=?",
+                            new String[]{pub.getAbsolutePath()});
+                    pub.delete();
+                }
+            } catch (Exception ignored) { }
+        }
+    }
+
     public static List<File> list(Context c) {
         File[] fs = dir(c).listFiles();
         List<File> out = new ArrayList<>();

@@ -10,6 +10,10 @@
  *       Ejecutar como: Yo · Quién tiene acceso: Cualquier usuario → Implementar.
  *  5. Copia la URL que termina en /exec y agrégale ?token=CLAVE
  *     Ese enlace completo va en GitHub → Settings → Secrets and variables → Actions → DRIVE_URL.
+ *
+ * Actualizar (cuando cambie este archivo): pega el código nuevo, Ctrl+S, ejecuta probarLlenados
+ * (acepta permisos) y luego Implementar → Gestionar implementaciones → ✏️ → Versión: "Nueva versión"
+ * → Implementar. Así se mantiene el mismo enlace y no hay que tocar GitHub.
  */
 const CLAVE = 'PON_AQUI_TU_CLAVE';   // no la guardes aquí: este repo es público
 const CARPETA = 'NP300_OBD';
@@ -32,9 +36,62 @@ function doPost(e) {
   return ContentService.createTextOutput('OK');
 }
 
-/** Para probar que el enlace funciona desde el navegador. */
-function doGet() {
+const HOJA = 'Tabla de Registro de Vehículos';   // tu hoja de Flota Pro RD
+const VEHICULO = 'Nissan Frontier';
+
+/**
+ * Sin parámetros: prueba de que el enlace funciona.
+ * ?token=...&action=llenados → últimas cargas de combustible de la Frontier (para calibrar la app).
+ */
+function doGet(e) {
+  const p = (e && e.parameter) || {};
+  if (p.action === 'llenados') {
+    if (p.token !== CLAVE) return ContentService.createTextOutput('NO');
+    return ContentService.createTextOutput(JSON.stringify({ ok: true, llenados: llenados_(10) }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
   return ContentService.createTextOutput('Navara OBD listo · carpeta: ' + CARPETA);
+}
+
+function llenados_(n) {
+  const it = DriveApp.getFilesByName(HOJA);
+  if (!it.hasNext()) return [];
+  const sh = SpreadsheetApp.open(it.next()).getSheetByName('Historial');
+  const v = sh.getDataRange().getValues();
+  const h = v[0].map(function (x) { return String(x).trim().toLowerCase(); });
+  const c = function (name) { return h.indexOf(name); };
+  const iF = c('fecha'), iV = c('vehículo'), iT = c('tipo'), iM = c('monto'), iG = c('galones'), iK = c('km');
+  const out = [];
+  for (let r = 1; r < v.length; r++) {
+    const row = v[r];
+    if (String(row[iV]).trim() !== VEHICULO || String(row[iT]).trim() !== 'Combustible') continue;
+    const gal = num_(row[iG]);
+    if (!(gal > 0)) continue;
+    const t = fecha_(row[iF]);
+    if (!t) continue;
+    out.push({ t: t, gal: gal, rd: num_(row[iM]), km: num_(row[iK]) });
+  }
+  out.sort(function (a, b) { return a.t - b.t; });
+  return out.slice(-n);
+}
+
+function num_(x) {
+  if (typeof x === 'number') return x;
+  const s = String(x).replace(/[^0-9.\-]/g, '');
+  return s ? parseFloat(s) : 0;
+}
+
+/** Acepta fecha de Sheets o texto "d/m/aaaa h:mm:ss". Devuelve milisegundos. */
+function fecha_(x) {
+  if (x instanceof Date) return x.getTime();
+  const m = String(x).match(/(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+  if (!m) return 0;
+  return new Date(+m[3], +m[2] - 1, +m[1], +m[4], +m[5], +(m[6] || 0)).getTime();
+}
+
+/** Para probar desde el editor: ▶ Ejecutar y mira el registro. */
+function probarLlenados() {
+  Logger.log(JSON.stringify(llenados_(10), null, 1));
 }
 
 /**

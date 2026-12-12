@@ -141,6 +141,8 @@ public class ObdService extends Service {
             TripHistory.finishCurrent(this);              // viaje que quedó abierto al quitar la llave
             TripHistory.backfill(this, prefs);            // una sola vez: viajes viejos
             DriveUploader.recoverOrphans(this, null);
+            LogWriter.cleanup(this);                      // archivos de más de 30 días ya subidos
+            SheetSync.sync(this, true);                   // cargas de combustible anotadas en Flota Pro
         } catch (Exception ignored) { }
         while (alive) {
             String addr = prefs.deviceAddr();
@@ -240,9 +242,10 @@ public class ObdService extends Service {
         if (lastSnap == 0) lastSnap = nowS;
         if (nowS - lastHist > 60_000) {               // cada minuto: el viaje en curso, por si se corta la luz
             lastHist = nowS;
-            TripHistory.saveCurrent(this, d, prefs.lim("fuel_price"));
+            TripHistory.saveCurrent(this, d, prefs.lim("fuel_price"), prefs.lim("fuel_cal"));
             prefs.setFillProgress(d.fillRawGal, d.fillKm);
             prefs.setSpeedFactor(d.speedFactor);
+            SheetSync.sync(this, false);
         }
         if (nowS - lastSnap > 5 * 60_000) {          // cada 5 min: copia parcial al Drive
             lastSnap = nowS;
@@ -537,7 +540,7 @@ public class ObdService extends Service {
 
     private void closeTrip() {
         if (d.tripStart > 0 && (d.tripKm >= 0.05 || d.tripRunMs >= 60_000)) {
-            TripHistory.saveCurrent(this, d, prefs.lim("fuel_price"));
+            TripHistory.saveCurrent(this, d, prefs.lim("fuel_price"), prefs.lim("fuel_cal"));
             TripHistory.finishCurrent(this);
             File h = TripHistory.histFile(this);
             DriveUploader.uploadSnapshot(this, h);      // historial al Drive para revisarlo
