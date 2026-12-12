@@ -467,6 +467,64 @@ public class MainActivity extends Activity implements ObdService.Listener {
         tripsList.setText(l);
     }
 
+    private String moreData() {
+        StringBuilder s = new StringBuilder();
+        s.append("Nissan NP300 Frontier D23 · YD25DDTi 2488 cc · manual 6 vel. · 08/2016 · gomas 265/70R17\n");
+        double odo = prefs.lim("odo"), oil = prefs.lim("oil_next");
+        if (odo > 0) {
+            double now = odo + d.tripKmObd;
+            s.append(line("Odómetro del tablero", String.format(Locale.US, "%,.0f", now), "km"));
+            if (oil > 0) {
+                double left = oil - now;
+                s.append(line("Cambio de aceite", left > 0
+                        ? String.format(Locale.US, "faltan %,.0f km de tablero (≈ %,.0f km reales)", left, left * d.speedFactor)
+                        : String.format(Locale.US, "¡VENCIDO hace %,.0f km!", -left), ""));
+            }
+        } else s.append("(Pon el odómetro en AJUSTES para ver km y cambio de aceite)\n");
+        s.append(line("Corrección de velocidad (GPS)", String.format(Locale.US, "+%.1f %%", (d.speedFactor - 1) * 100),
+                "el tablero marca de menos"));
+        s.append('\n');
+        s.append("— Motor —\n");
+        if (!d.ecuUp) s.append("(conecta y pon el contacto en ON para ver los datos)\n");
+        else {
+            Double sr = d.speedReal();
+            if (sr != null) s.append(line("Velocidad real / computadora", String.format(Locale.US, "%.0f / %s", sr,
+                    LogWriter.fmt(d.get("speed"), 0)), "km/h"));
+            for (Pid p : Pid.ALL) {
+                if (!d.supported[p.pid] || p.key.equals("speed")) continue;
+                Double x = d.get(p.key);
+                if (x == null) continue;
+                s.append(line(p.label, LogWriter.fmt(x, p.decimals), p.unit));
+            }
+            Double b = d.boostBar();
+            if (b != null) s.append(line("Turbo", LogWriter.fmt(b, 2), "bar"));
+            s.append(line("Consumo ahora", LogWriter.fmt(d.galPerHour(), 2), "gal/h"));
+            boolean any = false;
+            for (NPid n : NPid.ALL) {
+                Double x = d.get(n.key);
+                if (x == null) continue;
+                if (!any) { s.append("\n— Datos propios de Nissan —\n"); any = true; }
+                s.append(line(n.label, LogWriter.fmt(x, n.decimals), n.unit));
+            }
+        }
+        s.append("\n— Estado —\n");
+        s.append(line("Check engine", d.mil == null ? "--" : (d.mil ? "ENCENDIDO" : "apagado"), ""));
+        Double v = d.volts();
+        if (v != null) s.append(line("Batería", LogWriter.fmt(v, 2), "V"));
+        if (d.gpsFresh()) s.append(line("GPS", String.format(Locale.US, "%s km/h · altura %.0f m", LogWriter.fmt(d.gpsKmh, 0), d.alt), ""));
+        s.append(line("Adaptador", d.elmVersion.isEmpty() ? "--" : d.elmVersion + " · " + d.protocol, ""));
+        s.append(line("Subida al Drive", DriveUploader.configured(this)
+                ? (DriveUploader.pending(this) == 0 ? "al día" : DriveUploader.pending(this) + " archivo(s) en cola") : "sin configurar", ""));
+        s.append(line("Modo estudio", prefs.study() ? "activo" : "apagado", ""));
+        return s.toString();
+    }
+
+    private static String line(String label, String val, String unit) {
+        StringBuilder l = new StringBuilder(label);
+        while (l.length() < 30) l.append(' ');
+        return l + " " + val + (unit.isEmpty() || val.equals("--") ? "" : " " + unit) + "\n";
+    }
+
     // ======================= pantalla de códigos =======================
     private android.app.Dialog dtcDlg;
     private LinearLayout dtcEngine, dtcModules;
