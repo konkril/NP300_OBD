@@ -399,10 +399,11 @@ public class MainActivity extends Activity implements ObdService.Listener {
                 ? "Tanque: esperando leer tus cargas de Flota Pro (necesita internet y el script actualizado)."
                 : "Tanque: sin conexión con Flota Pro.";
         double used = d.fillRawGal * prefs.lim("fuel_cal");
-        double left = Math.max(0, prefs.lim("tank_gal") - used);
-        double kmg = d.fillKm > 20 && used > 0.3 ? d.fillKm / used : 43;
-        return String.format(Locale.US, "Tanque: %.1f gal usados desde la carga del %s · quedan ≈ %.1f gal (≈ %,.0f km)",
-                used, new SimpleDateFormat("dd/MM", Locale.US).format(new java.util.Date(ft)), left, left * kmg)
+        double kmTab = d.speedFactor > 0.5 ? d.fillKm / d.speedFactor : d.fillKm;
+        double price = prefs.lim("fuel_price");
+        String rend = d.fillKm > 5 && used > 0.1 ? String.format(Locale.US, " · %.0f km/gal", d.fillKm / used) : "";
+        return String.format(Locale.US, "Desde el llenado del %s: %,.0f km reales (≈ %,.0f en tablero) · %.1f gal%s · RD$ %,.0f",
+                new SimpleDateFormat("dd/MM", Locale.US).format(new java.util.Date(ft)), d.fillKm, kmTab, used, rend, used * price)
                 + (info.isEmpty() ? "" : "\n" + info);
     }
 

@@ -58,6 +58,8 @@ public class ObdService extends Service {
     private final int[] misses = new int[0x100];
     private final boolean[] everOk = new boolean[0x100];
     private int cycle, slowIdx, rpmMiss, studyIdx, nIdx;
+    private boolean engineRan, waitStart;          // motor apagado con la llave en ON: viaje cerrado y subido
+    private long engineOffSince;
     private final java.util.Map<String, Integer> nMiss = new java.util.HashMap<>();
     private long lastWidget, lastNotif, lastFuelT;
     private LocationManager locMgr;
@@ -140,6 +142,7 @@ public class ObdService extends Service {
         try {
             TripHistory.finishCurrent(this);              // viaje que quedó abierto al quitar la llave
             TripHistory.backfill(this, prefs);            // una sola vez: viajes viejos
+            DriveUploader.uploadSnapshot(this, TripHistory.histFile(this));   // historial al día en el Drive
             DriveUploader.recoverOrphans(this, null);
             LogWriter.cleanup(this);                      // archivos de más de 30 días ya subidos
             SheetSync.sync(this, true);                   // cargas de combustible anotadas en Flota Pro
@@ -168,7 +171,15 @@ public class ObdService extends Service {
                     readVolts();
                     handleCommands();
                     status("Veepeak conectado · esperando contacto en ON");
-                    if (elm.probeEcu()) onEcuUp();
+                    if (elm.probeEcu()) {
+                        if (waitStart && !engineRunning()) {      // llave en ON pero motor apagado
+                            status("Motor apagado · registro guardado y subido al Drive");
+                            evaluate(); publish(false); sleepI(2000);
+                            continue;
+                        }
+                        waitStart = false;
+                        onEcuUp();
+                    }
                     else { evaluate(); publish(false); sleepI(3000); }
                     continue;
                 }
@@ -193,6 +204,7 @@ public class ObdService extends Service {
         d.protocol = elm.protocol;
         d.ecuUp = true;
         rpmMiss = 0; cycle = 0; slowIdx = 0; lastSnap = 0;
+        engineRan = false; engineOffSince = 0;
         d.resetTrip();
         lastFuelT = 0;
         fast.clear(); slow.clear();
@@ -232,6 +244,18 @@ public class ObdService extends Service {
                 log.event("ECU sin respuesta (contacto apagado)");
                 goOffline("Contacto apagado");
                 return;
+            }
+            Double rpm = d.get("rpm");
+            if (rpm != null && rpm > 400) { engineRan = true; engineOffSince = 0; }
+            else if (engineRan && rpm != null && rpm < 200) {
+                long nowE = System.currentTimeMillis();
+                if (engineOffSince == 0) engineOffSince = nowE;
+                else if (nowE - engineOffSince > 8000) {   // motor apagado y la llave sigue en ON
+                    log.event("Motor apagado con la llave en ON: se cierra el viaje y se sube al Drive");
+                    waitStart = true;
+                    goOffline("Motor apagado");
+                    return;
+                }
             }
         }
         d.cycleMs = System.currentTimeMillis() - t0;
@@ -319,6 +343,12 @@ public class ObdService extends Service {
         double ratio = g / sp;
         if (ratio < 0.85 || ratio > 1.3) return;                // lectura rara (túnel, curva cerrada)
         d.speedFactor = d.speedFactor * 0.995 + ratio * 0.005;
+    }
+
+    /** ¿El motor está girando? (para volver a abrir viaje después de apagarlo con la llave en ON) */
+    private boolean engineRunning() throws IOException {
+        int[] r = elm.query(0x0C);
+        return r != null && r.length >= 2 && (r[0] * 256 + r[1]) / 4.0 > 400;
     }
 
     private void readPid(Pid p) throws IOException {
