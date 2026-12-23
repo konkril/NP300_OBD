@@ -123,7 +123,15 @@ public class SheetSync {
         String body = bo.toString("UTF-8").trim();
         List<Fill> out = new ArrayList<>();
         if (!body.startsWith("{")) return out;              // script viejo (sin lectura de la hoja) o clave mala
-        JSONArray a = new JSONObject(body).optJSONArray("llenados");
+        JSONObject root = new JSONObject(body);
+        sp(c).edit().putInt("script_v", root.optInt("v", 1)).apply();   // v2 = acepta archivos comprimidos
+        JSONObject oil = root.optJSONObject("aceite");
+        if (oil != null && oil.optDouble("proximo", 0) > 0) {
+            Prefs pr = new Prefs(c);
+            pr.setLim("oil_next", String.format(Locale.US, "%.0f", oil.optDouble("proximo")));
+            sp(c).edit().putLong("oil_t", oil.optLong("t")).putFloat("oil_km", (float) oil.optDouble("km", 0)).apply();
+        }
+        JSONArray a = root.optJSONArray("llenados");
         if (a == null) return out;
         for (int i = 0; i < a.length(); i++) {
             JSONObject o = a.getJSONObject(i);

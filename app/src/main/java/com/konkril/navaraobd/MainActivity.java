@@ -48,7 +48,8 @@ public class MainActivity extends Activity implements ObdService.Listener {
     private final ObdData d = ObdData.I;
     private final Handler h = new Handler(Looper.getMainLooper());
 
-    private TextView statusText, statusDot, banner, moreText, tripBar;
+    private TextView statusText, statusDot, banner, tripBar;
+    private LinearLayout moreBox;
     private LinearLayout gaugesPanel;
     private ScrollView morePanel;
     private LinearLayout tripsPanel;
@@ -123,12 +124,9 @@ public class MainActivity extends Activity implements ObdService.Listener {
         content.addView(gaugesPanel);
 
         morePanel = new ScrollView(this);
-        LinearLayout moreBox = new LinearLayout(this);
+        moreBox = new LinearLayout(this);
         moreBox.setOrientation(LinearLayout.VERTICAL);
-        moreText = text("", 20, Color.WHITE);
-        moreText.setTypeface(Typeface.MONOSPACE);
-        moreText.setPadding(dp(12), dp(8), dp(12), dp(8));
-        moreBox.addView(moreText);
+        moreBox.setPadding(dp(4), dp(4), dp(4), dp(12));
         morePanel.addView(moreBox);
         // MÁS DATOS se abre con su botón (pantalla aparte)
 
@@ -256,7 +254,7 @@ public class MainActivity extends Activity implements ObdService.Listener {
         tripBar.setText(tripLine());
         gIat.set(iat, iat != null && iat > prefs.lim("iat_max") ? GaugeView.WARN : GaugeView.OK);
 
-        if (moreDlg != null && moreDlg.isShowing()) moreText.setText(moreData());
+        if (moreDlg != null && moreDlg.isShowing()) refreshMore();
         if (page == 1) refreshTrips();
     }
 
@@ -317,7 +315,7 @@ public class MainActivity extends Activity implements ObdService.Listener {
             root.addView(morePanel, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
             moreDlg.setContentView(root);
         }
-        moreText.setText(moreData());
+        refreshMore();
         moreDlg.show();
     }
 
@@ -468,62 +466,168 @@ public class MainActivity extends Activity implements ObdService.Listener {
         tripsList.setText(l);
     }
 
-    private String moreData() {
-        StringBuilder s = new StringBuilder();
-        s.append("Nissan NP300 Frontier D23 · YD25DDTi 2488 cc · manual 6 vel. · 08/2016 · gomas 265/70R17\n");
+    // ---- MÁS DATOS en tarjetas: número grande, nombre claro y color según el estado ----
+    private static final int C_OK = GaugeView.OK, C_WARN = GaugeView.WARN, C_CRIT = GaugeView.CRIT,
+            C_INFO = Color.rgb(225, 230, 236), C_OFF = Color.rgb(120, 128, 138);
+
+    private static class Item {
+        final String key, value, label; final int color;
+        Item(String key, String value, String label, int color) { this.key = key; this.value = value; this.label = label; this.color = color; }
+    }
+
+    private static class Section {
+        final String title; final List<Item> items = new ArrayList<>();
+        Section(String t) { title = t; }
+        void add(String key, String value, String label, int color) { items.add(new Item(key, value, label, color)); }
+    }
+
+    private String moreSig = "";
+    private final java.util.Map<String, TextView[]> moreViews = new java.util.HashMap<>();
+
+    private List<Section> moreModel() {
+        List<Section> out = new ArrayList<>();
+        // --- Vehículo ---
+        Section veh = new Section("VEHÍCULO");
         double odo = prefs.lim("odo"), oil = prefs.lim("oil_next");
         if (odo > 0) {
             double now = odo + d.tripKmObd;
-            s.append(line("Odómetro del tablero", String.format(Locale.US, "%,.0f", now), "km"));
+            veh.add("odo", String.format(Locale.US, "%,.0f km", now), "odómetro (tablero)", C_INFO);
             if (oil > 0) {
                 double left = oil - now;
-                s.append(line("Cambio de aceite", left > 0
-                        ? String.format(Locale.US, "faltan %,.0f km de tablero (≈ %,.0f km reales)", left, left * d.speedFactor)
-                        : String.format(Locale.US, "¡VENCIDO hace %,.0f km!", -left), ""));
+                veh.add("oil", left > 0 ? String.format(Locale.US, "%,.0f km", left) : "VENCIDO",
+                        String.format(Locale.US, "faltan para el aceite · próximo %,.0f", oil),
+                        left <= 0 ? C_CRIT : left < 500 ? C_WARN : C_OK);
             }
-        } else s.append("(Pon el odómetro en AJUSTES para ver km y cambio de aceite)\n");
-        s.append(line("Corrección de velocidad (GPS)", String.format(Locale.US, "+%.1f %%", (d.speedFactor - 1) * 100),
-                "el tablero marca de menos"));
-        s.append('\n');
-        s.append("— Motor —\n");
-        if (!d.ecuUp) s.append("(conecta y pon el contacto en ON para ver los datos)\n");
-        else {
-            Double sr = d.speedReal();
-            if (sr != null) s.append(line("Velocidad real / computadora", String.format(Locale.US, "%.0f / %s", sr,
-                    LogWriter.fmt(d.get("speed"), 0)), "km/h"));
-            for (Pid p : Pid.ALL) {
-                if (!d.supported[p.pid] || p.key.equals("speed")) continue;
-                Double x = d.get(p.key);
-                if (x == null) continue;
-                s.append(line(p.label, LogWriter.fmt(x, p.decimals), p.unit));
+        } else veh.add("odo", "--", "odómetro: esperando Flota Pro", C_OFF);
+        veh.add("gps", String.format(Locale.US, "+%.1f %%", (d.speedFactor - 1) * 100), "velocímetro marca de menos (GPS)", C_INFO);
+        out.add(veh);
+
+        if (!d.ecuUp) {
+            Section off = new Section("MOTOR");
+            off.add("off", "--", "pon el contacto en ON para ver los datos", C_OFF);
+            out.add(off);
+        } else {
+            // --- Motor ---
+            Section mot = new Section("MOTOR");
+            Double rpm = d.get("rpm"), cool = d.get("coolant"), load = d.get("load"), sr = d.speedReal();
+            if (rpm != null) mot.add("rpm", String.format(Locale.US, "%,.0f", rpm), "rpm", rpm > prefs.lim("rpm_max") ? C_WARN : C_INFO);
+            if (cool != null) mot.add("cool", LogWriter.fmt(cool, 0) + " °C", "temperatura del motor",
+                    cool >= prefs.lim("cool_crit") ? C_CRIT : cool >= prefs.lim("cool_warn") ? C_WARN : cool < 60 ? C_INFO : C_OK);
+            if (load != null) mot.add("load", LogWriter.fmt(load, 0) + " %", "carga del motor", C_INFO);
+            if (sr != null) mot.add("spd", LogWriter.fmt(sr, 0) + " km/h", "velocidad real · tablero " + LogWriter.fmt(d.get("speed"), 0), C_INFO);
+            Double dm = d.get("distmil");
+            if (dm != null) mot.add("distmil", LogWriter.fmt(dm, 0) + " km", "andados con check engine", dm > 0 ? C_WARN : C_OK);
+            out.add(mot);
+
+            // --- Turbo y aire ---
+            Section air = new Section("TURBO Y AIRE");
+            Double b = d.boostBar(), iat = d.get("iat"), maf = d.get("maf");
+            Double ped = d.get("n_pedal") != null ? d.get("n_pedal") : d.get("throttle");
+            if (b != null) air.add("boost", LogWriter.fmt(b, 2) + " bar", "presión del turbo", b > prefs.lim("boost_max") ? C_WARN : C_OK);
+            if (iat != null) air.add("iat", LogWriter.fmt(iat, 0) + " °C", "aire de admisión", iat > prefs.lim("iat_max") ? C_WARN : C_OK);
+            if (maf != null) air.add("maf", LogWriter.fmt(maf, 1) + " g/s", "aire que entra (MAF)", C_INFO);
+            if (ped != null) air.add("ped", LogWriter.fmt(ped, 0) + " %", "pedal del acelerador", C_INFO);
+            if (!air.items.isEmpty()) out.add(air);
+
+            // --- Inyección y combustible ---
+            Section inj = new Section("INYECCIÓN Y COMBUSTIBLE");
+            Double rail = d.get("rail"), tf = d.get("n_tfuel");
+            if (rail != null) inj.add("rail", String.format(Locale.US, "%,.0f bar", rail), "presión del riel", C_INFO);
+            inj.add("galh", LogWriter.fmt(d.galPerHour(), 2) + " gal/h", "consumo ahora", C_INFO);
+            if (tf != null) inj.add("tfuel", LogWriter.fmt(tf, 0) + " °C", "temp. del combustible", C_INFO);
+            for (int i = 1; i <= 4; i++) {
+                Double c = d.get("n_inj" + i);
+                if (c == null) continue;
+                inj.add("inj" + i, String.format(Locale.US, "%+.1f %%", c), "corrección inyector " + i,
+                        Math.abs(c) >= 8 ? C_CRIT : Math.abs(c) >= 5 ? C_WARN : C_OK);
             }
-            Double b = d.boostBar();
-            if (b != null) s.append(line("Turbo", LogWriter.fmt(b, 2), "bar"));
-            s.append(line("Consumo ahora", LogWriter.fmt(d.galPerHour(), 2), "gal/h"));
-            boolean any = false;
-            for (NPid n : NPid.ALL) {
-                Double x = d.get(n.key);
-                if (x == null) continue;
-                if (!any) { s.append("\n— Datos propios de Nissan —\n"); any = true; }
-                s.append(line(n.label, LogWriter.fmt(x, n.decimals), n.unit));
-            }
+            out.add(inj);
         }
-        s.append("\n— Estado —\n");
-        s.append(line("Check engine", d.mil == null ? "--" : (d.mil ? "ENCENDIDO" : "apagado"), ""));
+
+        // --- Eléctrico y estado ---
+        Section st = new Section("ELÉCTRICO Y ESTADO");
         Double v = d.volts();
-        if (v != null) s.append(line("Batería", LogWriter.fmt(v, 2), "V"));
-        if (d.gpsFresh()) s.append(line("GPS", String.format(Locale.US, "%s km/h · altura %.0f m", LogWriter.fmt(d.gpsKmh, 0), d.alt), ""));
-        s.append(line("Adaptador", d.elmVersion.isEmpty() ? "--" : d.elmVersion + " · " + d.protocol, ""));
-        s.append(line("Subida al Drive", DriveUploader.configured(this)
-                ? (DriveUploader.pending(this) == 0 ? "al día" : DriveUploader.pending(this) + " archivo(s) en cola") : "sin configurar", ""));
-        s.append(line("Modo estudio", prefs.study() ? "activo" : "apagado", ""));
-        return s.toString();
+        if (v != null && !v.isNaN()) {
+            st.add("volt", LogWriter.fmt(v, 1) + " V", d.engineRunning() ? "voltaje (carga del alternador)" : "batería",
+                    levelFor("volt", "volth"));
+        }
+        st.add("mil", d.mil == null ? "--" : d.mil ? "ENCENDIDO" : "apagado",
+                "check engine" + (d.dtcCount > 0 ? " · " + d.dtcCount + " código(s)" : ""),
+                d.mil == null ? C_OFF : d.mil ? C_CRIT : C_OK);
+        int pend = DriveUploader.pending(this);
+        st.add("drive", !DriveUploader.configured(this) ? "sin config." : pend == 0 ? "al día" : pend + " en cola",
+                "subida al Drive", !DriveUploader.configured(this) ? C_OFF : pend == 0 ? C_OK : C_WARN);
+        if (d.gpsFresh()) st.add("gpsv", LogWriter.fmt(d.gpsKmh, 0) + " km/h",
+                String.format(Locale.US, "GPS · altura %.0f m", d.alt), C_INFO);
+        st.add("elm", d.linkUp ? "conectado" : "sin conexión", d.elmVersion.isEmpty() ? "Veepeak" : "Veepeak · " + d.elmVersion,
+                d.linkUp ? C_OK : C_OFF);
+        out.add(st);
+        return out;
     }
 
-    private static String line(String label, String val, String unit) {
-        StringBuilder l = new StringBuilder(label);
-        while (l.length() < 30) l.append(' ');
-        return l + " " + val + (unit.isEmpty() || val.equals("--") ? "" : " " + unit) + "\n";
+    private void refreshMore() {
+        if (moreBox == null) return;
+        List<Section> model = moreModel();
+        StringBuilder sig = new StringBuilder();
+        for (Section sec : model) { sig.append('|').append(sec.title); for (Item it : sec.items) sig.append(',').append(it.key); }
+        if (!sig.toString().equals(moreSig)) {             // cambió qué datos hay: se arma de nuevo
+            moreSig = sig.toString();
+            moreBox.removeAllViews();
+            moreViews.clear();
+            for (Section sec : model) moreBox.addView(moreCard(sec));
+        }
+        for (Section sec : model) for (Item it : sec.items) {
+            TextView[] tv = moreViews.get(it.key);
+            if (tv == null) continue;
+            tv[0].setText(it.value);
+            tv[0].setTextColor(it.color);
+            tv[1].setText(it.label);
+        }
+    }
+
+    private View moreCard(Section sec) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(Color.rgb(22, 26, 32));
+        g.setCornerRadius(dp(14));
+        g.setStroke(dp(1), Color.rgb(44, 52, 62));
+        card.setBackground(g);
+        card.setPadding(dp(14), dp(8), dp(14), dp(10));
+        TextView t = text(sec.title, 15, Color.rgb(120, 170, 220));
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setLetterSpacing(0.08f);
+        card.addView(t);
+        final int perRow = 4;
+        LinearLayout row = null;
+        for (int i = 0; i < sec.items.size(); i++) {
+            if (i % perRow == 0) {
+                row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                card.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
+            Item it = sec.items.get(i);
+            LinearLayout tile = new LinearLayout(this);
+            tile.setOrientation(LinearLayout.VERTICAL);
+            tile.setPadding(0, dp(6), dp(8), dp(4));
+            TextView val = text(it.value, 30, it.color);
+            val.setTypeface(Typeface.DEFAULT_BOLD);
+            val.setSingleLine(true);
+            TextView lab = text(it.label, 14, Color.rgb(150, 158, 168));
+            lab.setMaxLines(2);
+            tile.addView(val);
+            tile.addView(lab);
+            row.addView(tile, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            moreViews.put(it.key, new TextView[]{val, lab});
+        }
+        // completa la última fila para que las columnas queden alineadas
+        int rest = sec.items.size() % perRow;
+        if (rest != 0 && row != null) for (int i = rest; i < perRow; i++)
+            row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, dp(6), 0, dp(4));
+        card.setLayoutParams(lp);
+        return card;
     }
 
     // ======================= pantalla de códigos =======================
@@ -732,7 +836,7 @@ public class MainActivity extends Activity implements ObdService.Listener {
             items[i] = f.getName().replace("navara_", "") + "   (" + Math.max(1, f.length() / 1024) + " KB)";
         }
         new AlertDialog.Builder(this)
-                .setTitle("Toca uno para compartir · copia en Descargas/NavaraOBD")
+                .setTitle("Toca uno para compartir")
                 .setItems(items, (x, i) -> share(java.util.Collections.singletonList(files.get(i))))
                 .setNeutralButton("Compartir todos", (x, y) -> share(files))
                 .setPositiveButton("Cerrar", null).show();
@@ -789,9 +893,7 @@ public class MainActivity extends Activity implements ObdService.Listener {
         CheckBox cbAuto = check("Conectar solo al encender la radio / abrir el widget", prefs.autoStart());
         CheckBox cbSound = check("Pitido en las alertas", prefs.sound());
         CheckBox cbLog = check("Guardar registro de cada viaje (para el Drive)", prefs.logging());
-        CheckBox cbStudy = check("Modo estudio: leer y guardar los " + prefs.studyIds().size()
-                + " datos de Nissan (para descifrarlos)", prefs.study());
-        box.addView(cbAuto); box.addView(cbSound); box.addView(cbLog); box.addView(cbStudy);
+        box.addView(cbAuto); box.addView(cbSound); box.addView(cbLog);
         ScrollView sv = new ScrollView(this);
         sv.addView(box);
 
@@ -806,7 +908,6 @@ public class MainActivity extends Activity implements ObdService.Listener {
                     prefs.setBool("auto_start", cbAuto.isChecked());
                     prefs.setBool("sound", cbSound.isChecked());
                     prefs.setBool("logging", cbLog.isChecked());
-                    prefs.setBool("study", cbStudy.isChecked());
                     toast("Guardado");
                 })
                 .setNeutralButton(ObdService.isRunning() ? "Detener servicio" : "Iniciar servicio", (x, y) -> {

@@ -32,7 +32,12 @@ function doPost(e) {
   const viejos = dir.getFilesByName(nombre);        // si se reenvía, se reemplaza
   while (viejos.hasNext()) viejos.next().setTrashed(true);
   const tipo = nombre.endsWith('.csv') ? 'text/csv' : 'text/plain';
-  dir.createFile(nombre, e.postData ? e.postData.contents : '', tipo);
+  let texto = e.postData ? e.postData.contents : '';
+  if (e.parameter.gz === '1') {                      // v1.8+: llega comprimido (gzip en base64)
+    const gz = Utilities.newBlob(Utilities.base64Decode(texto), 'application/x-gzip', nombre + '.gz');
+    texto = Utilities.ungzip(gz).getDataAsString('UTF-8');
+  }
+  dir.createFile(nombre, texto, tipo);
   return ContentService.createTextOutput('OK');
 }
 
@@ -47,7 +52,7 @@ function doGet(e) {
   const p = (e && e.parameter) || {};
   if (p.action === 'llenados') {
     if (p.token !== CLAVE) return ContentService.createTextOutput('NO');
-    return ContentService.createTextOutput(JSON.stringify({ ok: true, llenados: llenados_(10) }))
+    return ContentService.createTextOutput(JSON.stringify({ ok: true, v: 2, llenados: llenados_(10), aceite: aceite_() }))
       .setMimeType(ContentService.MimeType.JSON);
   }
   return ContentService.createTextOutput('Navara OBD listo · carpeta: ' + CARPETA);
@@ -75,6 +80,24 @@ function llenados_(n) {
   return out.slice(-n);
 }
 
+/** Último cambio de aceite de la Frontier: fecha, km en que se hizo y km del próximo (columna Vencimiento). */
+function aceite_() {
+  const it = DriveApp.getFilesByName(HOJA);
+  if (!it.hasNext()) return null;
+  const v = SpreadsheetApp.open(it.next()).getSheetByName('Historial').getDataRange().getValues();
+  const h = v[0].map(function (x) { return String(x).trim().toLowerCase(); });
+  const iF = h.indexOf('fecha'), iV = h.indexOf('vehículo'), iT = h.indexOf('tipo'), iK = h.indexOf('km'), iX = h.indexOf('vencimiento');
+  let best = null;
+  for (let r = 1; r < v.length; r++) {
+    const row = v[r];
+    if (String(row[iV]).trim() !== VEHICULO || String(row[iT]).trim() !== 'Cambio de Aceite') continue;
+    const t = fecha_(row[iF]), prox = num_(row[iX]);
+    if (!t || !(prox > 0)) continue;
+    if (!best || t > best.t) best = { t: t, km: num_(row[iK]), proximo: prox };
+  }
+  return best;
+}
+
 function num_(x) {
   if (typeof x === 'number') return x;
   const s = String(x).replace(/[^0-9.\-]/g, '');
@@ -92,6 +115,7 @@ function fecha_(x) {
 /** Para probar desde el editor: ▶ Ejecutar y mira el registro. */
 function probarLlenados() {
   Logger.log(JSON.stringify(llenados_(10), null, 1));
+  Logger.log('Aceite: ' + JSON.stringify(aceite_()));
 }
 
 /**

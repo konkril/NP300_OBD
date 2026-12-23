@@ -22,15 +22,16 @@ import java.util.Locale;
 
 /**
  * Registra cada viaje en CSV (1 fila por segundo) + un archivo de eventos/resumen.
- * Se guardan en la carpeta de la app y se copian a Descargas/NavaraOBD para subirlos al Drive.
+ * Se guardan en la carpeta de la app y se suben comprimidos al Drive al cerrar el viaje.
  */
 public class LogWriter {
     public static final String PUBLIC_DIR = Environment.DIRECTORY_DOWNLOADS + "/NavaraOBD";
-    private static final String[] EXTRA = {"speed_real", "volt", "boost_bar", "fuel_lh", "trip_km", "trip_l", "trip_gal", "lat", "lon", "gps_kmh", "alt_m"};
+    private static final String[] EXTRA = {"speed_real", "volt", "boost_bar", "fuel_lh", "trip_km", "trip_gal", "lat", "lon", "gps_kmh", "alt_m"};
+    private final List<Pid> cols = new ArrayList<>();   // solo los datos que esta camioneta contesta
 
     private final Context ctx;
-    private BufferedWriter csv, ev, st;
-    private File csvFile, evFile, stFile;
+    private BufferedWriter csv, ev;
+    private File csvFile, evFile;
     private long start, lastRow;
     private final SimpleDateFormat ts = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
     private final SimpleDateFormat hm = new SimpleDateFormat("HH:mm:ss", Locale.US);
@@ -38,7 +39,7 @@ public class LogWriter {
     // resumen del viaje
     private double maxCool = -999, maxRpm, maxSpeed, maxBoost = -9, minVoltRun = 99, maxVolt, maxIat = -999, distKm;
     private long runningMs;
-    private int rows, stRows;
+    private int rows;
 
     public LogWriter(Context c) { ctx = c.getApplicationContext(); }
 
@@ -59,15 +60,14 @@ public class LogWriter {
             csv = new BufferedWriter(new FileWriter(csvFile));
             ev = new BufferedWriter(new FileWriter(evFile));
             StringBuilder h = new StringBuilder("fecha_hora,seg");
-            for (Pid p : Pid.ALL) h.append(',').append(p.key);
+            cols.clear();
+            for (Pid p : Pid.ALL) if (d.supported[p.pid]) { cols.add(p); h.append(',').append(p.key); }
             for (String e : EXTRA) h.append(',').append(e);
             for (NPid n : NPid.ALL) h.append(',').append(n.key);
             h.append(",mil,dtc_count,ciclo_ms,alertas\n");
             csv.write(h.toString());
             start = System.currentTimeMillis();
             lastRow = 0;
-            stFile = new File(dir(ctx), "navara_" + stamp + "_estudio.csv");
-            st = null;          // se crea solo si el modo estudio escribe algo
             ev.write("Navara OBD · viaje " + ts.format(new Date()) + "\n");
             ev.write("Vehículo: Nissan NP300 Frontier D23 YD25DDTi 2016\n");
             ev.write("Adaptador: " + d.elmVersion + " · " + d.protocol + "\n");
@@ -89,13 +89,12 @@ public class LogWriter {
         try {
             StringBuilder r = new StringBuilder();
             r.append(ts.format(new Date(now))).append(',').append((now - start) / 1000);
-            for (Pid p : Pid.ALL) r.append(',').append(fmt(d.get(p.key), p.decimals));
+            for (Pid p : cols) r.append(',').append(fmt(d.get(p.key), p.decimals));
             r.append(',').append(fmt(d.speedReal(), 1));
             r.append(',').append(fmt(d.get("volt"), 2));      // ATRV del adaptador (n_volt va aparte)
             r.append(',').append(fmt(d.boostBar(), 2));
             r.append(',').append(fmt(d.fuelLh, 2));
             r.append(',').append(fmt(d.tripKm, 3));
-            r.append(',').append(fmt(d.tripL, 3));
             r.append(',').append(fmt(d.tripGal(), 4));
             boolean g = d.gpsFresh();
             r.append(',').append(g ? fmt(d.lat, 6) : "");
@@ -126,28 +125,12 @@ public class LogWriter {
         } catch (Exception ignored) { }
     }
 
-    /** Modo estudio: un dato crudo de Nissan con el contexto del motor en ese instante. */
-    public synchronized void study(String id, String hex, ObdData d) {
-        if (csv == null) return;
-        try {
-            if (st == null) {
-                st = new BufferedWriter(new FileWriter(stFile));
-                st.write("fecha_hora,id,hex,rpm,speed,coolant,iat,map,maf,rail,load,throttle,volt\n");
-            }
-            st.write(ts.format(new Date()) + "," + id + "," + hex + "," + fmt(d.get("rpm"), 0) + "," + fmt(d.get("speed"), 0)
-                    + "," + fmt(d.get("coolant"), 0) + "," + fmt(d.get("iat"), 0) + "," + fmt(d.get("map"), 0)
-                    + "," + fmt(d.get("maf"), 1) + "," + fmt(d.get("rail"), 0) + "," + fmt(d.get("load"), 0)
-                    + "," + fmt(d.get("throttle"), 0) + "," + fmt(d.volts(), 2) + "\n");
-            if (++stRows % 30 == 0) st.flush();
-        } catch (Exception ignored) { }
-    }
-
     public synchronized void event(String text) {
         if (ev == null) return;
         try { ev.write(hm.format(new Date()) + "  " + text + "\n"); ev.flush(); } catch (Exception ignored) { }
     }
 
-    /** Cierra el viaje, escribe el resumen y copia los archivos a Descargas/NavaraOBD. */
+    /** Cierra el viaje, escribe el resumen y deja los archivos en cola para el Drive. */
     public synchronized void close() {
         if (csv == null) return;
         try {
@@ -171,24 +154,18 @@ public class LogWriter {
             ev.write("Filas: " + rows + "\n");
             ev.flush(); ev.close();
         } catch (Exception ignored) { }
-        File s = null;
-        if (st != null) { try { st.flush(); st.close(); } catch (Exception ignored) { } s = stFile; }
-        csv = null; ev = null; st = null;
-        if (s != null && rows >= 5) { exportPublic(ctx, s); DriveUploader.enqueue(ctx, s); }
+        csv = null; ev = null;
         File c = csvFile, e = evFile;
         if (rows < 5) { c.delete(); e.delete(); }   // viajes vacíos no se guardan
-        else {
-            exportPublic(ctx, c); exportPublic(ctx, e);
-            DriveUploader.enqueue(ctx, c); DriveUploader.enqueue(ctx, e);
-        }
+        else { DriveUploader.enqueue(ctx, c); DriveUploader.enqueue(ctx, e); }
         rows = 0; runningMs = 0; distKm = 0; maxCool = -999; maxRpm = 0; maxSpeed = 0; maxBoost = -9; minVoltRun = 99; maxVolt = 0; maxIat = -999;
     }
 
     /** Escribe a disco todo lo pendiente y devuelve los archivos del viaje abierto. */
     public synchronized File[] flushAll() {
-        try { if (csv != null) csv.flush(); if (ev != null) ev.flush(); if (st != null) st.flush(); } catch (Exception ignored) { }
+        try { if (csv != null) csv.flush(); if (ev != null) ev.flush(); } catch (Exception ignored) { }
         if (csv == null) return new File[0];
-        return st != null ? new File[]{csvFile, evFile, stFile} : new File[]{csvFile, evFile};
+        return new File[]{csvFile, evFile};
     }
 
     public synchronized File currentCsv() { return csv != null ? csvFile : null; }
@@ -198,7 +175,8 @@ public class LogWriter {
     public static void cleanup(Context c) {
         long limit = System.currentTimeMillis() - 30L * 86_400_000L;
         for (File f : list(c)) {
-            if (f.lastModified() > limit || !DriveUploader.isDone(c, f)) continue;
+            boolean estudio = f.getName().endsWith("_estudio.csv");          // el modo estudio ya no existe
+            if (!estudio && (f.lastModified() > limit || !DriveUploader.isDone(c, f))) continue;
             String name = f.getName();
             f.delete();
             try {

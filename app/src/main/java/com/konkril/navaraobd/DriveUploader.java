@@ -43,7 +43,7 @@ public class DriveUploader {
         for (File f : LogWriter.list(c)) {
             if (f.length() == 0 || f.equals(openNow) || isDone(c, f)) continue;
             if (System.currentTimeMillis() - f.lastModified() < 60_000) continue;
-            LogWriter.exportPublic(c, f);
+            if (f.getName().endsWith("_estudio.csv")) continue;   // ya no se suben
             enqueue(c, f);
         }
         uploadPending(c);
@@ -90,6 +90,11 @@ public class DriveUploader {
                 Set<String> s = new HashSet<>(p.getStringSet(KEY, new HashSet<>()));
                 for (String path : new HashSet<>(s)) {
                     File f = new File(path);
+                    if (path.endsWith("_estudio.csv")) {                 // modo estudio eliminado: no se sube
+                        s.remove(path);
+                        p.edit().putStringSet(KEY, new HashSet<>(s)).apply();
+                        continue;
+                    }
                     if (!f.exists() || f.length() == 0 || upload(c, f)) {
                         if (f.exists() && f.length() > 0) markDone(c, f);
                         s.remove(path);
@@ -106,7 +111,8 @@ public class DriveUploader {
         HttpURLConnection con = null;
         try {
             String u = url(c);
-            u += (u.contains("?") ? "&" : "?") + "name=" + URLEncoder.encode(f.getName(), "UTF-8");
+            boolean gz = c.getSharedPreferences("navara_obd", Context.MODE_PRIVATE).getInt("script_v", 1) >= 2;
+            u += (u.contains("?") ? "&" : "?") + "name=" + URLEncoder.encode(f.getName(), "UTF-8") + (gz ? "&gz=1" : "");
             con = (HttpURLConnection) new URL(u).openConnection();
             con.setInstanceFollowRedirects(false);   // Google redirige tras guardar; con eso basta
             con.setConnectTimeout(15000);
@@ -114,11 +120,10 @@ public class DriveUploader {
             con.setDoOutput(true);
             con.setRequestMethod("POST");
             con.setRequestProperty("Content-Type", "text/plain; charset=utf-8");
-            try (InputStream in = new FileInputStream(f); OutputStream out = con.getOutputStream()) {
-                byte[] b = new byte[16384];
-                int n;
-                while ((n = in.read(b)) > 0) out.write(b, 0, n);
-            }
+            byte[] body = readAll(f);
+            if (gz) body = android.util.Base64.encode(gzip(body), android.util.Base64.NO_WRAP);   // ~6 veces menos datos
+            con.setFixedLengthStreamingMode(body.length);
+            try (OutputStream out = con.getOutputStream()) { out.write(body); }
             int code = con.getResponseCode();
             if (code >= 300 && code < 400) {
                 // Google guarda y redirige a la respuesta del script: se lee con GET
@@ -141,5 +146,21 @@ public class DriveUploader {
         } finally {
             if (con != null) con.disconnect();
         }
+    }
+
+    static byte[] readAll(File f) throws java.io.IOException {
+        java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream((int) f.length());
+        try (InputStream in = new FileInputStream(f)) {
+            byte[] b = new byte[16384];
+            int n;
+            while ((n = in.read(b)) > 0) bo.write(b, 0, n);
+        }
+        return bo.toByteArray();
+    }
+
+    static byte[] gzip(byte[] data) throws java.io.IOException {
+        java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream(data.length / 4 + 64);
+        try (java.util.zip.GZIPOutputStream z = new java.util.zip.GZIPOutputStream(bo)) { z.write(data); }
+        return bo.toByteArray();
     }
 }

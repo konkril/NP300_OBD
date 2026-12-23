@@ -54,7 +54,7 @@ public class Prefs {
         {"fuel_cal",   "Consumo: factor de calibración (se ajusta solo al llenar el tanque)", "1.29"},
         {"tank_gal",   "Capacidad del tanque (galones)", "21.1"},
         {"fuel_price", "Precio del gasoil (RD$ por galón, 0 = no mostrar)", "322"},
-        {"oil_next",   "Próximo cambio de aceite (km del odómetro)", "248600"},
+        {"oil_next",   "Próximo cambio de aceite (km) · se toma solo de Flota Pro", "248600"},
         {"odo",        "Odómetro actual (km) · la app le suma cada viaje · 0 = no usar", "0"},
     };
 

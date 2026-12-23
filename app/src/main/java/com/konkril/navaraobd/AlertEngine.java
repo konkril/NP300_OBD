@@ -18,6 +18,7 @@ public class AlertEngine {
     private final Map<String, Integer> streak = new HashMap<>();   // ciclos seguidos activa
     private final Map<String, Long> lastFired = new HashMap<>();   // para no repetir el sonido
     private long runningSince;                                     // cuándo arrancó el motor
+    private long boostSince;                                       // desde cuándo el turbo pasa del límite
 
     /** Devuelve las alertas activas. En newOnes deja las que acaban de aparecer (para sonar/notificar). */
     public List<Alert> evaluate(ObdData d, Prefs p, List<Alert> newOnes) {
@@ -44,7 +45,11 @@ public class AlertEngine {
         Double rpm = d.get("rpm");
         if (rpm != null && rpm > p.lim("rpm_max")) raw.add(new Alert("rpm", WARN, f("RPM muy altas: %.0f", rpm)));
         Double boost = d.boostBar();
-        if (boost != null && boost > p.lim("boost_max")) raw.add(new Alert("boost", WARN, f("Sobrepresión turbo: %.2f bar", boost)));
+        if (boost != null && boost > p.lim("boost_max")) {
+            // Un pico de 1-2 s al hundir el pedal (rebase) es normal: solo avisa si se mantiene 3 s
+            if (boostSince == 0) boostSince = now0;
+            if (now0 - boostSince >= 3000) raw.add(new Alert("boost", WARN, f("Sobrepresión turbo: %.2f bar", boost)));
+        } else boostSince = 0;
         Double iat = d.get("iat");
         if (iat != null && iat > p.lim("iat_max")) raw.add(new Alert("iat", WARN, f("Aire de admisión caliente: %.0f°C", iat)));
         Double oil = d.get("oil");

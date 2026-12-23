@@ -234,7 +234,6 @@ public class ObdService extends Service {
         if (!slow.isEmpty()) readPid(slow.get(slowIdx++ % slow.size()));
         if (cycle % 4 == 0) readVolts();
         readNissan();
-        studyStep();
         if (cycle % 30 == 29) readMil();
         cycle++;
 
@@ -270,10 +269,6 @@ public class ObdService extends Service {
             prefs.setFillProgress(d.fillRawGal, d.fillKm);
             prefs.setSpeedFactor(d.speedFactor);
             SheetSync.sync(this, false);
-        }
-        if (nowS - lastSnap > 5 * 60_000) {          // cada 5 min: copia parcial al Drive
-            lastSnap = nowS;
-            DriveUploader.uploadSnapshot(this, log.flushAll());
         }
         publish(false);
     }
@@ -318,22 +313,6 @@ public class ObdService extends Service {
             try { d.v.put(n.key, n.f.calc(r)); ok = true; } catch (Exception ignored) { }
         }
         nMiss.put(id, ok ? 0 : nMiss.getOrDefault(id, 0) + 1);
-    }
-
-    /** Modo estudio: 3 datos de Nissan por ciclo, en rotación, guardados con el contexto del motor. */
-    private void studyStep() throws IOException {
-        if (!prefs.study() || !log.isOpen()) return;
-        java.util.List<String> ids = prefs.studyIds();
-        if (ids.isEmpty()) return;
-        for (int k = 0; k < 3; k++) {
-            String id = ids.get(studyIdx++ % ids.size());
-            String want = "62" + id;
-            for (String l : elm.raw("22" + id, 600)) {
-                String x = l.replace(" ", "");
-                int i = x.indexOf(want);
-                if (i >= 0) { log.study(id, x.substring(i + 6), d); break; }
-            }
-        }
     }
 
     /** En carretera, compara la velocidad de la computadora con la del GPS y ajusta el factor poco a poco. */
@@ -483,12 +462,6 @@ public class ObdService extends Service {
                 elm.raw("ATSH7E0", 1000);
             } catch (IOException ignored) { }
         }
-        if (!studyIds.isEmpty()) {
-            prefs.setStudyIds(studyIds);
-            prefs.setBool("study", true);      // se activa solo; se apaga en AJUSTES
-            studyIdx = 0;
-        }
-        LogWriter.exportPublic(this, f);
         DriveUploader.enqueue(this, f);
         DriveUploader.uploadPending(this);
         log.event("Exploración de sensores: " + found21 + " (serv. 21) + " + found22 + " (serv. 22) → " + f.getName());
@@ -521,7 +494,6 @@ public class ObdService extends Service {
             }
         File f = new File(LogWriter.dir(this), "navara_" + stamp + "_modulos.txt");
         try (BufferedWriter w = new BufferedWriter(new FileWriter(f))) { w.write(log.toString()); }
-        LogWriter.exportPublic(this, f);
         DriveUploader.enqueue(this, f);
         DriveUploader.uploadPending(this);
         final String msg = mods.isEmpty() ? "Ningún otro módulo contestó. Puede que esta camioneta no los deje leer con este adaptador."
