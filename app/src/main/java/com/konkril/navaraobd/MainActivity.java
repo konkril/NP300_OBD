@@ -249,7 +249,7 @@ public class MainActivity extends Activity implements ObdService.Listener {
         gVolt.set(v, levelFor("volt", "volth"));
         gBoost.set(boost, boost != null && boost > prefs.lim("boost_max") ? GaugeView.WARN : GaugeView.OK);
         gLoad.set(d.get("load"), GaugeView.OK);
-        Double ped = d.get("n_pedal") != null ? d.get("n_pedal") : d.get("throttle");
+        Double ped = d.get("throttle");      // dato estándar: 0 % con el pie suelto
         gFuel.set(ped, GaugeView.OK);
         tripBar.setText(tripLine());
         gIat.set(iat, iat != null && iat > prefs.lim("iat_max") ? GaugeView.WARN : GaugeView.OK);
@@ -522,7 +522,7 @@ public class MainActivity extends Activity implements ObdService.Listener {
             // --- Turbo y aire ---
             Section air = new Section("TURBO Y AIRE");
             Double b = d.boostBar(), iat = d.get("iat"), maf = d.get("maf");
-            Double ped = d.get("n_pedal") != null ? d.get("n_pedal") : d.get("throttle");
+            Double ped = d.get("throttle");      // dato estándar: 0 % con el pie suelto
             if (b != null) air.add("boost", LogWriter.fmt(b, 2) + " bar", "presión del turbo", b > prefs.lim("boost_max") ? C_WARN : C_OK);
             if (iat != null) air.add("iat", LogWriter.fmt(iat, 0) + " °C", "aire de admisión", iat > prefs.lim("iat_max") ? C_WARN : C_OK);
             if (maf != null) air.add("maf", LogWriter.fmt(maf, 1) + " g/s", "aire que entra (MAF)", C_INFO);

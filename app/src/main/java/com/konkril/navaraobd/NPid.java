@@ -23,9 +23,9 @@ public class NPid {
         new NPid("1105", "n_volt",   "Voltaje medido por la computadora", "V",   1, 2, true,  d -> d[0] * 0.08),
         // r = 1.00 contra la temperatura del motor
         new NPid("1101", "n_cool",   "Temp. motor (Nissan)",              "°C",  1, 0, true,  d -> d[0] - 40),
-        // voltaje del sensor 1 del pedal: ~1.0 V suelto, sube al pisar
-        new NPid("126C", "n_pedal_mv","Pedal: sensor 1",                  "mV",  2, 0, true,  d -> w(d)),
-        new NPid("126C", "n_pedal",  "Pedal acelerador (aprox.)",         "%",   2, 0, true,  d -> Math.max(0, Math.min(100, (w(d) - 1000) / 33.0))),
+        // NO es el pedal: con el pie suelto en marcha sigue alto y sube con la velocidad y el MAF.
+        // Se guarda crudo en el registro para seguir estudiándolo; no se muestra en pantalla.
+        new NPid("126C", "n_126c",   "126C (desconocido)",                "",    2, 0, false, d -> w(d)),
         // presión del turbo con más resolución (0.1 kPa)
         new NPid("125A", "n_boost",  "Turbo (Nissan, fino)",              "kPa", 2, 1, true,  d -> w(d) / 10.0),
         // probables
